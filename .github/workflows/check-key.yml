@@ -1,0 +1,22 @@
+# Checks that the secret REGISTRY_SIGNING_KEY is the private half of the public key Trackhop trusts.
+# Prints only yes or no: never the key.
+name: Check the signing key
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-key.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+          PUBLIC_KEY: oa+cvRqAV0bToaNAhpnTjxnErga1DcXZXoH3yBBi2EQ=
+        run: |
+          set -euo pipefail
+          [ -n "$REGISTRY_SIGNING_KEY" ] || { echo "The secret is missing"; exit 1; }
+          got="$(printf '%s\n' "$REGISTRY_SIGNING_KEY" | openssl pkey -pubout -outform DER 2>/dev/null | tail -c 32 | base64)" || { echo "The secret is not a private key"; exit 1; }
+          [ "$got" = "$PUBLIC_KEY" ] && echo "Yes: the secret matches the public key" || { echo "No: the secret is another key"; exit 1; }
