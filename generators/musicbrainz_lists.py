@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Playlists from MusicBrainz: song contests, soundtracks of films, series and games, songs with their versions.
+
+    python3 generators/musicbrainz_lists.py --out data      # the three plugins, about half an hour the first time
+
+MusicBrainz's core data is in the public domain (CC0): names, lengths, ISRC, what is on an album, which recording is of
+which song. Its genres, tags and ratings are not, and nothing here asks for them. Which films and songs are known, and
+how well, comes from Wikidata (CC0 too), by the number of Wikipedia pages.
+
+Sources: MusicBrainz's web service, a request a second (docs/sources.md), and the Wikidata Query Service. An album or a song that has
+its playlist is asked for again every four weeks: they hardly change.
+"""
+import argparse
+import datetime
+import os
+import re
+import sys
+import unicodedata
+import urllib.parse
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from static_plugin import Folder, Source, SourceError, text  # noqa: E402
+from wikidata_songs import ENTITY, ISRC, Wikidata, item, plain  # noqa: E402
+
+API = 'https://musicbrainz.org/ws/2/'
+MBID = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+FROM = 'From MusicBrainz (public domain).'
+WEEKS = 4
+
+EUROVISION = 'f582139f-c9c2-4382-bc7d-84178d3f5a67'  # a series of series: each country's entries
+WINNERS = {
+    'eurovision': 'feadcb25-cb02-476a-b37a-b51426d9a28a', 'sanremo': 'acd2102e-17c8-4c9c-a533-546f99a85f59',
+    'melodifestivalen': '96f3e519-e66d-4652-8b73-abd5d5f5b6d7',
+}
+# A contest's yearly albums: the name, the series they are in, what their titles look like, and the first year whose albums hold the contest's songs alone.
+ALBUMS = {
+    'sanremo': ('Sanremo', 'b4b2ed2d-9c60-4dea-9a61-368dfd42d171', r'(?:Super |Speciale )?Sanremo(?: Compilation)? (\d{4})(?::.*)?', 2011),
+    'melodifestivalen': ('Melodifestivalen', 'e2684369-d279-48e5-b549-72ff558776b4', r'Melodifestival(?:en)? (\d{4})', 2001),
+}
+
+KINDS = {'film': ('Q11424', 300), 'series': ('Q5398426', 100), 'game': ('Q7889', 100)}  # what Wikidata calls it, how many
+MAX_SOUNDTRACK = 200
+
+SONGS = 400          # that many of the best known songs are looked at
+VERSIONS = (10, 40)  # at least, at most
+KNOWN_PERFORMER = 5  # Wikipedia pages
+# What a recording says of itself when it is not the plain one.
+OTHER = re.compile(r'\b(live|remix(es)?|mix|demo|karaoke|instrumental|a ?cappella|acoustic|edit|rehearsal|session|excerpt|medley|commentary|radio|tv|bootleg)\b', re.I)
+
+
+class MusicBrainz:
+    def __init__(self, source=None):
+        # "Busy" is an everyday answer there: ask again, soon and more than once.
+        self.source = source or Source(pause=1.1, tries=7, wait=3)
+
+    def get(self, path, **args):
+        return self.source.json(API + path + '?' + urllib.parse.urlencode(dict(args, fmt='json')))
+
+    def series(self, sid, what):
+        """[(number, what is in it)] of a series: `recording`, `release-group` or `series`."""
+        answer = self.get('series/' + sid, inc=what + '-rels' + (' artist-credits' if what == 'recording' else ''))
+        return [(r.get('attribute-values', {}).get('number', ''), r[what.replace('-', '_')]) for r in answer['relations'] if r['target-type'] == what.replace('-', '_')]
+
+    def album(self, group):
+        """The songs of an album's first official edition that has them; [] when it is not an album."""
+        answer = self.get('release', **{'release-group': group, 'inc': 'recordings artist-credits isrcs release-groups', 'limit': 100})
+        editions = []
+        for r in answer['releases']:
+            songs = [s for s in (track(t['recording'], t.get('artist-credit'), t.get('title')) for m in r.get('media', []) for t in m.get('tracks', [])) if s]
+            if r.get('status') == 'Official' and r['release-group'].get('primary-type') in ('Album', 'EP') and len(songs) >= 5:
+                editions.append((r.get('date') or '9', r['id'], songs))
+        return min(editions)[2] if editions else []
+
+    def with_codes(self, tracks):
+        """The same tracks, with their ISRC where MusicBrainz has one."""
+        ids, codes = sorted({t['id'] for t in tracks if 'isrc' not in t}), {}
+        for i in range(0, len(ids), 100):
+            for r in self.get('recording', query='rid:(%s)' % ' OR '.join(ids[i:i + 100]), limit=100)['recordings']:
+                codes[r['id']] = isrc(r)
+        return [dict(t, isrc=codes[t['id']]) if codes.get(t['id']) else t for t in tracks]
+
+
+def isrc(recording):
+    codes = sorted(c for c in (x['id'] if isinstance(x, dict) else x for x in recording.get('isrcs') or []) if ISRC.match(c))
+    return codes[0] if codes else None
+
+
+def latin(name, sort_name):
+    """A name in another alphabet as the services write it mostly: MusicBrainz's sort name is always in Latin letters ("Milk and Honey", "Utada, Hikaru")."""
+    if not sort_name or any('LATIN' in unicodedata.name(c, '') for c in name) or not any(c.isalpha() for c in name):
+        return name
+    return ' '.join(reversed(sort_name.split(', '))) if sort_name.count(', ') == 1 else sort_name
+
+
+def track(recording, credit=None, title=None):
+    """A recording as a song of a playlist; None when it is not one (a video, a silence, nobody's)."""
+    names = [text(latin(c['name'], (c.get('artist') or {}).get('sort-name')), 200) for c in credit or recording.get('artist-credit') or []]
+    title = text(title or recording['title'], 300)
+    if recording.get('video') or not title or not names or not all(names) or title[0] == '[' or names[0][0] == '[' or not MBID.fullmatch(recording['id']):
+        return None
+    t = {'id': recording['id'], 'title': title, 'artists': names, 'url': 'https://musicbrainz.org/recording/' + recording['id']}
+    if isinstance(recording.get('length'), int) and 0 < recording['length'] < 7_200_000:
+        t['durationMs'] = recording['length']
+    if isrc(recording):
+        t['isrc'] = isrc(recording)
+    return t
+
+
+def once(tracks):
+    """Each song once: the first of those with the same title and performer."""
+    seen = {}
+    for t in tracks:
+        seen.setdefault((plain(t['title']) or t['title'], plain(t['artists'][0]) or t['artists'][0]), t)
+    return list(seen.values())
+
+
+def due(pid, folder, today):
+    """Whether it is this playlist's week: always when there is none, else one week in WEEKS."""
+    return pid not in folder.playlists or zlib.crc32(pid.encode()) % WEEKS == today.toordinal() // 7 % WEEKS
+
+
+def contests(mb, wikidata, folder, today):
+    """Eurovision by year and by country, the yearly albums of Sanremo and Melodifestivalen, and the winners of each."""
+    winners = {k: sorted(((n, t) for n, r in mb.series(sid, 'recording') for t in [track(r)] if t), key=lambda e: e[0], reverse=True) for k, sid in WINNERS.items()}
+    won = {(n, plain(t['title'])) for n, t in winners['eurovision']}
+    years, countries = {}, {}
+    for _, s in mb.series(EUROVISION, 'series'):
+        country = re.fullmatch(r'(.+) in the Eurovision Song Contest', s['name'])
+        for n, r in mb.series(s['id'], 'recording') if country else ():
+            t = track(r)
+            if t and re.fullmatch(r'\d{4}', n):
+                years.setdefault(n, []).append((country[1], t))
+                countries.setdefault(country[1], []).append((n, t))
+    if len(years) < 60:
+        raise SourceError('only %d years of the Eurovision Song Contest' % len(years))
+    lists = [('eurovision-winners', 'Eurovision winners', 'The songs that won the Eurovision Song Contest, the last one first. ' + FROM, [t for _, t in winners['eurovision']])]
+    for y in sorted(years, reverse=True):
+        songs = sorted(years[y], key=lambda e: ((y, plain(e[1]['title'])) not in won, e[0]))
+        lists.append(('eurovision-' + y, 'Eurovision ' + y, 'The songs of the Eurovision Song Contest of %s: the winner, then by country, from A to Z. %s' % (y, FROM), [t for _, t in songs]))
+    for c in sorted(countries):
+        lists.append(('eurovision-' + re.sub(r'[^a-z]+', '-', c.lower()), 'Eurovision: ' + c, 'The songs of %s at the Eurovision Song Contest, the last one first. %s' % (c, FROM),
+                      [t for _, t in sorted(countries[c], key=lambda e: e[0], reverse=True)]))
+    for k, (name, sid, title, first) in ALBUMS.items():
+        lists.append((k + '-winners', name + ' winners', 'The songs that won %s, the last one first. %s' % (name, FROM), [t for _, t in winners[k]]))
+        albums = {}
+        for _, g in mb.series(sid, 'release-group'):
+            year = re.fullmatch(title, g['title'])
+            if year and int(year[1]) >= first:
+                albums.setdefault(year[1], []).append(g['id'])
+        for y in sorted(albums, reverse=True):
+            lists.append(('%s-%s' % (k, y), '%s %s' % (name, y), 'The songs of %s of %s, from its albums. %s' % (name, y, FROM), [t for g in sorted(albums[y]) for t in mb.album(g)]))
+    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
+    lists = [(pid, name, about, once([next(coded) for _ in tracks])) for pid, name, about, tracks in lists]
+    return [pid for pid, *_ in lists], ((pid, name, about, tracks, 5) for pid, name, about, tracks in lists)
+
+
+def soundtracks(mb, wikidata, folder, today):
+    """The album of the best known films, series and games that have one in both sources."""
+    lists = []
+    for kind, (q, many) in KINDS.items():
+        works = {}
+        for r in wikidata.rows('''SELECT ?f ?links ?name ?day ?a ?pages ?group WHERE { ?f wdt:P406 ?a ; wdt:P31/wdt:P279* wd:%s ; wikibase:sitelinks ?links . ?a wdt:P436 ?group ; wikibase:sitelinks ?pages .
+ FILTER(?links >= 5) OPTIONAL { ?f wdt:P577|wdt:P580 ?day } ?f rdfs:label ?name . FILTER(LANG(?name) IN ("en", "mul")) }''' % q):
+            w = works.setdefault(item(r['f']), {'links': int(r['links']), 'name': r['name'], 'years': set(), 'albums': set()})
+            if re.match(r'\d{4}-', r.get('day', '')):
+                w['years'].add(r['day'][:4])
+            if MBID.fullmatch(r['group']):
+                w['albums'].add((-int(r['pages']), int(item(r['a'])[1:]), r['group']))
+        if not works:
+            raise SourceError('no soundtrack at all for %s' % q)
+        lists += [(kind, q, w) for q, w in sorted(works.items(), key=lambda e: (-e[1]['links'], int(e[0][1:])))[:many] if w['albums']]
+
+    def made():
+        for kind, q, w in lists:
+            pid = '%s-%s' % (kind, q.lower())
+            if not due(pid, folder, today):
+                continue
+            year = min(w['years'], default='')
+            name = w['name'] + {'film': ' (%s)' % year if year else '', 'series': ' (TV series)', 'game': ' (game)'}[kind]
+            about = 'Music from the %s%s: its best known album. %s' % ({'series': 'TV series'}.get(kind, kind), ' of ' + year if year else '', FROM)
+            tracks = next(filter(None, (mb.album(g) for _, _, g in sorted(w['albums'])[:3])), [])
+            yield pid, name, about, once(tracks)[:MAX_SOUNDTRACK], 5
+    return ['%s-%s' % (kind, q.lower()) for kind, q, _ in lists], made()
+
+
+def versions(mb, wikidata, folder, today):
+    """A well known song by who made it, then by everybody else who recorded it, the best known performer first."""
+    works = wikidata.table('P435', 15)
+    songs = sorted(works, key=lambda s: (-works[s][0], int(s[1:])))[:SONGS]
+    known = wikidata.details(songs)
+    songs = [s for s in songs if s in known and len(works[s][1]) == 1 and MBID.fullmatch(min(works[s][1]))]
+    found, people = {}, set()
+    for s in songs:
+        if due('song-' + s.lower(), folder, today):
+            found[s] = {}
+            for r in mb.get('work/' + min(works[s][1]), inc='recording-rels artist-credits')['relations']:
+                rec = r.get('recording') or {}
+                t = track(rec) if r['type'] == 'performance' and set(r['attributes']) <= {'cover'} and not OTHER.search(rec['disambiguation'] + ' ' + rec['title']) else None
+                if t:
+                    who = rec['artist-credit'][0]['artist']['id']
+                    # Of each performer the recording with the song's own name, and of these always the same one.
+                    old = found[s].get(who)
+                    rank = (len(rec['artist-credit']) > 1, plain(t['title']) != plain(known[s]['title']), bool(rec['disambiguation']), r.get('begin') or '9', t['id'])
+                    if not old or rank < old[0]:
+                        found[s][who] = (rank, t)
+            people |= set(found[s])
+    pages = {}
+    ids = sorted(p for p in people if MBID.fullmatch(p))
+    for i in range(0, len(ids), 300):
+        for r in wikidata.rows('SELECT ?m ?links WHERE { VALUES ?m { %s } ?a wdt:P434 ?m ; wikibase:sitelinks ?links }' % ' '.join('"%s"' % x for x in ids[i:i + 300])):
+            pages[r['m']] = max(int(r['links']), pages.get(r['m'], 0))
+    lists = []
+    for s, by in found.items():
+        first = [plain(a) for a in known[s]['artists']]
+        ranked = sorted(((plain(t['artists'][0]) not in first, -pages.get(who, 0), t['id'], t) for who, (_, t) in by.items()
+                         if plain(t['artists'][0]) in first or pages.get(who, 0) >= KNOWN_PERFORMER), key=lambda e: e[:3])
+        tracks = [t for *_, t in ranked][:VERSIONS[1]]
+        # Without the recording everybody means it would be a list of copies.
+        if ranked and not ranked[0][0] and len(tracks) >= VERSIONS[0]:
+            lists.append(('song-' + s.lower(), known[s], tracks))
+    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
+    made = [(pid, '%s (%s), and its versions' % (t['title'], t['artists'][0]), '%s by %s, then by %d others, the best known first. From MusicBrainz and Wikidata (public domain).'
+             % (t['title'], ', '.join(t['artists']), len(tracks) - 1), [next(coded) for _ in tracks], VERSIONS[0]) for pid, t, tracks in lists]
+    return ['song-' + s.lower() for s in songs], iter(made)
+
+
+PLUGINS = {'song-contests': contests, 'soundtracks': soundtracks, 'song-versions': versions}
+
+
+def main(argv, mb=None, wikidata=None, now=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--out', required=True, help='folder with a folder per plugin; the last good files are read from it')
+    ap.add_argument('--only', choices=sorted(PLUGINS))
+    ap.add_argument('--accept-losses', action='store_true', help='take playlists that lost many songs too: after a change of the rules here, for example')
+    args = ap.parse_args(argv[1:])
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    mb, wikidata = mb or MusicBrainz(), wikidata or Wikidata()
+    bad = 0
+    for plugin, lists_of in PLUGINS.items():
+        if args.only not in (None, plugin):
+            continue
+        folder = Folder(os.path.join(args.out, plugin))
+        order = {}
+        try:
+            pids, lists = lists_of(mb, wikidata, folder, now.date())
+            order = {pid: i for i, pid in enumerate(pids)}
+            for pid, name, about, tracks, at_least in lists:
+                folder.put(pid, name, about, tracks, at_least=at_least, may_lose=1 if args.accept_losses else 0.25)
+        except (SourceError, KeyError, TypeError, ValueError, AttributeError) as e:
+            print('%s: %s: %s. What was there stays.' % (plugin, type(e).__name__, e))
+            bad += 1
+        if folder.playlists:
+            folder.finish(lambda p: order.get(p['id'], len(order)), now)
+        print('%s: %d playlists made, %d offered' % (plugin, folder.written, len(folder.playlists)))
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -38,8 +38,9 @@ def user_agent():
 class Source:
     """One request at a time, with a pause between two, a time limit, a size limit and a few tries."""
 
-    def __init__(self, pause=1.0, timeout=70, tries=4, opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
-        self.pause, self.timeout, self.tries, self.opener, self.sleep, self.clock = pause, timeout, tries, opener, sleep, clock
+    def __init__(self, pause=1.0, timeout=70, tries=4, wait=5, opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
+        self.pause, self.timeout, self.tries, self.wait = pause, timeout, tries, wait
+        self.opener, self.sleep, self.clock = opener, sleep, clock
         self.asked = 0
 
     def _whole(self, r):
@@ -55,7 +56,7 @@ class Source:
 
     def json(self, url, data=None, headers=None):
         """The JSON answer of a GET, or of a POST of [data] (bytes). SourceError when there is none."""
-        wait, why = 5, None
+        wait, why = self.wait, None
         for attempt in range(self.tries):
             self.sleep(self.pause if attempt == 0 else wait)
             self.asked += 1
