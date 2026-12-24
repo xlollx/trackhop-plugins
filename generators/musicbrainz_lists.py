@@ -151,7 +151,9 @@ def contests(mb, wikidata, folder, today):
     lists = [('eurovision-winners', 'Eurovision winners', 'The songs that won the Eurovision Song Contest, the last one first. ' + FROM, [t for _, t in winners['eurovision']])]
     for y in sorted(years, reverse=True):
         songs = sorted(years[y], key=lambda e: ((y, plain(e[1]['title'])) not in won, e[0]))
-        lists.append(('eurovision-' + y, 'Eurovision ' + y, 'The songs of the Eurovision Song Contest of %s: the winner, then by country, from A to Z. %s' % (y, FROM), [t for _, t in songs]))
+        # 2020 had songs and no contest.
+        about = 'the winner, then by country' if any(n == y for n, _ in won) else 'by country'
+        lists.append(('eurovision-' + y, 'Eurovision ' + y, 'The songs of the Eurovision Song Contest of %s: %s, from A to Z. %s' % (y, about, FROM), [t for _, t in songs]))
     for c in sorted(countries):
         lists.append(('eurovision-' + re.sub(r'[^a-z]+', '-', c.lower()), 'Eurovision: ' + c, 'The songs of %s at the Eurovision Song Contest, the last one first. %s' % (c, FROM),
                       [t for _, t in sorted(countries[c], key=lambda e: e[0], reverse=True)]))

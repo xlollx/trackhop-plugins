@@ -166,6 +166,8 @@ class Lists(unittest.TestCase):
         lands = {'series/' + mbid(1100 + i): {'relations': [relation(recording(20000 + 100 * i + y - 1956, 'הללויה' if (i, y) == (5, 1979) else 'Tune %d %d' % (i, y), 'Act %d' % i), str(y)) for y in range(1956, 2027)]} for i in range(8)}
         self.run_it('--only', 'song-contests', answers=dict(lands, **{'series/' + ml.EUROVISION: {'relations': countries + source.answers['series/' + ml.EUROVISION]['relations']}}))
         self.assertEqual(['הללויה - Milk and Honey', 'הללויה - Act 5', 'Canzone del 1979 - Cantante 1979', 'Tune 0 1979 - Act 0'], self.songs('song-contests', 'eurovision-1979')[:4])
+        about = {y: self.read('song-contests', 'playlist', 'eurovision-%d.json' % y)['playlist']['description'] for y in (1979, 2020)}
+        self.assertEqual((True, False), tuple('winner' in about[y] for y in (1979, 2020)))
 
     def test_soundtracks(self):
         code, out, _ = self.run_it('--only', 'soundtracks')
