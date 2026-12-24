@@ -54,6 +54,8 @@ tables are ignored.
 - **Strict JSON:** no comments, no trailing commas, no key twice in one object.
 - **No redirects, no cookies.** Trackhop follows none and keeps none. `http://` works only for a self-hosted plugin on
   the user's home network.
+- **IPv4.** A plugin at a fixed address is called over IPv4 only: with IPv6 alone nothing tells its server from a device of the
+  user's home, which no plugin may reach. A server with both is fine, and so is a self-hosted one with either.
 - **At most 4 calls at once**; after 5 failures in a row Trackhop leaves the plugin alone for 5 minutes.
 - Addresses in an answer are never opened by Trackhop.
 - A plugin with `auth.type: key` gets the key in the header it declares, and nothing else about the user. The user agent is
