@@ -179,11 +179,11 @@ class Lists(unittest.TestCase):
         self.assertEqual({'id': mbid(840), 'title': 'Circle 0', 'artists': ['Carmen'], 'url': 'https://musicbrainz.org/recording/' + mbid(840), 'durationMs': 180840, 'isrc': 'USWD19400000'}, page['tracks'][0])
         self.assertEqual('Minecraft (game)', self.read('soundtracks', 'playlist', 'game-q49740.json')['playlist']['name'])
 
-    def test_versions(self):
-        code, out, _ = self.run_it('--only', 'song-versions')
+    def test_covers(self):
+        code, out, _ = self.run_it('--only', 'song-covers')
         self.assertEqual(0, code, out)
-        self.assertEqual(['song-q11'], self.offered('song-versions'))
-        songs = self.songs('song-versions', 'song-q11')
+        self.assertEqual(['song-q11'], self.offered('song-covers'))
+        songs = self.songs('song-covers', 'song-q11')
         self.assertEqual(['Hallelujah - Leonard Cohen', 'Hallelujah - Jeff Buckley', 'Hallelujah - Singer J'], songs[:3], 'who made it, then the best known')
         self.assertEqual(12, len(songs), 'nobody unknown, nothing live, everybody once')
 
@@ -219,7 +219,7 @@ class Lists(unittest.TestCase):
 
     def test_one_address_that_leads_nowhere_is_not_a_source_that_is_down(self):
         code, out, _ = self.run_it(gone=(mbid(4001), mbid(90002)))
-        self.assertEqual((0, ['game-q49740'], ['song-q11']), (code, self.offered('soundtracks'), self.offered('song-versions')), out)
+        self.assertEqual((0, ['game-q49740'], ['song-q11']), (code, self.offered('soundtracks'), self.offered('song-covers')), out)
 
     def test_nothing_the_first_time(self):
         self.assertEqual(1, self.run_it(fail='e')[0])
@@ -228,7 +228,7 @@ class Lists(unittest.TestCase):
     def test_the_site_takes_them(self):
         self.run_it()
         names = {p: {q['name'] for q in self.read(p, 'playlists.json')['playlists']} for p in ml.PLUGINS}
-        self.assertIn('Hallelujah (Leonard Cohen), and its versions', names['song-versions'])
+        self.assertIn('Hallelujah and its covers', names['song-covers'])
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
             code = hosted.main(['x', '--data', self.dir, '--out', os.path.join(self.dir, 'site')], only_these(self, ml.PLUGINS))

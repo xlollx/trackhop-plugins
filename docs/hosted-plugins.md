@@ -11,7 +11,7 @@ GitHub, which serves the files.
 | **On this day in music** | 366 days, and this week | Wikidata |
 | **Song contests** | Eurovision by year and by country, Sanremo, Melodifestivalen, the winners | MusicBrainz |
 | **Soundtracks** | up to 300 films, 100 TV series, 100 games | MusicBrainz, chosen with Wikidata |
-| **Songs and their versions** | about 180 songs | MusicBrainz, chosen with Wikidata |
+| **Songs and their covers** | about 180 songs | MusicBrainz, chosen with Wikidata |
 
 ## What is in the lists
 
@@ -36,11 +36,11 @@ habits of Wikipedia: songs of the Eurovision Song Contest, for one, have pages i
   **Melodifestivalen** (from 2001 on) are the songs of the contest's own yearly albums; Sanremo's older ones have other songs among them.
 - **Soundtracks** are one album each, the one with the most Wikipedia pages, in its first official edition. Not every song heard in a
   film is on its album.
-- **Versions** begin with who made the song; then come the others who recorded it in a studio, the best known performer first (by the number of
+- **Covers** begin with who made the song; then come the others who recorded it in a studio, the best known performer first (by the number of
   Wikipedia pages about them), 40 at most.
 
 A wrong year or a missing performer is best corrected at the source: [Wikidata](https://www.wikidata.org/) or
-[MusicBrainz](https://musicbrainz.org/). Each song's address is in the files, and the lists follow within a week, the soundtracks and the versions
+[MusicBrainz](https://musicbrainz.org/). Each song's address is in the files, and the lists follow within a week, the soundtracks and the covers
 within four.
 
 ## How they are made

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Playlists from MusicBrainz: song contests, soundtracks of films, series and games, songs with their versions.
+"""Playlists from MusicBrainz: song contests, soundtracks of films, series and games, songs with their covers.
 
     python3 generators/musicbrainz_lists.py --out data      # the three plugins, about half an hour the first time
 
@@ -203,7 +203,7 @@ def soundtracks(mb, wikidata, folder, today):
     return ['%s-%s' % (kind, q.lower()) for kind, q, _ in lists], made()
 
 
-def versions(mb, wikidata, folder, today):
+def covers(mb, wikidata, folder, today):
     """A well known song by who made it, then by everybody else who recorded it, the best known performer first."""
     works = wikidata.table('P435', 15)
     songs = sorted(works, key=lambda s: (-works[s][0], int(s[1:])))[:SONGS]
@@ -213,7 +213,7 @@ def versions(mb, wikidata, folder, today):
     found, people = {}, set()
     for s in songs:
         if mb.over:
-            print('song-versions: the time is up, the rest at the next run')
+            print('song-covers: the time is up, the rest at the next run')
             break
         if due('song-' + s.lower(), folder, today):
             found[s] = {}
@@ -247,12 +247,12 @@ def versions(mb, wikidata, folder, today):
         if ranked and not ranked[0][0] and len(tracks) >= VERSIONS[0]:
             lists.append(('song-' + s.lower(), known[s], tracks))
     coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
-    made = [(pid, '%s (%s), and its versions' % (t['title'], t['artists'][0]), '%s by %s, then by %d others, the best known first. From MusicBrainz and Wikidata (public domain).'
+    made = [(pid, '%s and its covers' % t['title'], '%s by %s, then by %d others, the best known first. From MusicBrainz and Wikidata (public domain).'
              % (t['title'], ', '.join(t['artists']), len(tracks) - 1), [next(coded) for _ in tracks], VERSIONS[0]) for pid, t, tracks in lists]
     return ['song-' + s.lower() for s in songs], iter(made)
 
 
-PLUGINS = {'song-contests': contests, 'soundtracks': soundtracks, 'song-versions': versions}
+PLUGINS = {'song-contests': contests, 'soundtracks': soundtracks, 'song-covers': covers}
 
 
 def main(argv, mb=None, wikidata=None, now=None):

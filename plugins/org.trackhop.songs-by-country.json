@@ -4,7 +4,7 @@
   "kind": "web",
   "name": "Songs by country and region",
   "version": "1.0.0",
-  "description": "The best known songs by performers from 65 countries and regions, from Albania to Ukraine: the ones with a Wikipedia page in the most languages. New every week, from the open data of Wikidata.",
+  "description": "The best known songs of 65 countries and regions. New every week.",
   "author": "Trackhop",
   "license": "AGPL-3.0-only",
   "source": "https://github.com/xlollx/trackhop-plugins",

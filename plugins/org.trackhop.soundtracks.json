@@ -4,7 +4,7 @@
   "kind": "web",
   "name": "Soundtracks",
   "version": "1.0.0",
-  "description": "The best known album of the music of up to 300 films, 100 TV series and 100 games. From the open data of MusicBrainz and Wikidata.",
+  "description": "The music of 300 films and of almost 200 TV series and games, an album each.",
   "author": "Trackhop",
   "license": "AGPL-3.0-only",
   "source": "https://github.com/xlollx/trackhop-plugins",

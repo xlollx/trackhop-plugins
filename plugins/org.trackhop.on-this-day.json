@@ -4,7 +4,7 @@
   "kind": "web",
   "name": "On this day in music",
   "version": "1.0.0",
-  "description": "The best known songs first published on each day of the year, and one playlist of this week that changes every Tuesday. From the open data of Wikidata.",
+  "description": "Known songs first published on each day of the year, and a playlist of this week that changes every Tuesday.",
   "author": "Trackhop",
   "license": "AGPL-3.0-only",
   "source": "https://github.com/xlollx/trackhop-plugins",

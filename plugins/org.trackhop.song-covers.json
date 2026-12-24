@@ -1,10 +1,10 @@
 {
   "manifest": 1,
-  "id": "org.trackhop.song-versions",
+  "id": "org.trackhop.song-covers",
   "kind": "web",
-  "name": "Songs and their versions",
+  "name": "Songs and their covers",
   "version": "1.0.0",
-  "description": "A famous song by who made it, then by the best known of all the others who recorded it. From the open data of MusicBrainz and Wikidata.",
+  "description": "A famous song by who made it, then by the best known of the others who recorded it.",
   "author": "Trackhop",
   "license": "AGPL-3.0-only",
   "source": "https://github.com/xlollx/trackhop-plugins",
@@ -22,6 +22,6 @@
     "type": "none"
   },
   "web": {
-    "base": "https://xlollx.github.io/trackhop-plugins/data/song-versions"
+    "base": "https://xlollx.github.io/trackhop-plugins/data/song-covers"
   }
 }
