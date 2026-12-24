@@ -113,7 +113,7 @@ class Recorded(static_plugin.Source):
     def table(self, query):
         uri = lambda n: ws.ENTITY + 'Q%d' % n  # noqa: E731
         if 'wdt:P406' in query:
-            film, series, game = [dict({'f': uri(36479), 'links': 133, 'name': 'The Lion King', 'day': d, 'a': uri(2), 'pages': 18, 'group': mbid(4001)}) for d in ('1994-06-15T00:00:00Z', '2003-01-01T00:00:00Z')], [
+            film, series, game = [dict({'f': uri(36479), 'links': 133, 'name': 'The Liar King', 'title': 'The Lion King (1994 film)', 'day': d, 'a': uri(2), 'pages': 18, 'group': mbid(4001)}) for d in ('1994-06-15T00:00:00Z', '2003-01-01T00:00:00Z')], [
                 {'f': uri(79784), 'links': 110, 'name': 'Friends', 'a': uri(3), 'pages': 25, 'group': mbid(4002)}], [{'f': uri(49740), 'links': 156, 'name': 'Minecraft', 'a': uri(4), 'pages': 9, 'group': mbid(4003)}]
             return film if 'Q11424' in query else series if 'Q5398426' in query else game
         if 'wdt:P435' in query:

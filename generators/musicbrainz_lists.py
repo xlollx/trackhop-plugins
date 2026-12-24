@@ -176,9 +176,13 @@ def soundtracks(mb, wikidata, folder, today):
     lists = []
     for kind, (q, many) in KINDS.items():
         works = {}
-        for r in wikidata.rows('''SELECT ?f ?links ?name ?day ?a ?pages ?group WHERE { ?f wdt:P406 ?a ; wdt:P31/wdt:P279* wd:%s ; wikibase:sitelinks ?links . ?a wdt:P436 ?group ; wikibase:sitelinks ?pages .
- FILTER(?links >= 5) OPTIONAL { ?f wdt:P577|wdt:P580 ?day } ?f rdfs:label ?name . FILTER(LANG(?name) IN ("en", "mul")) }''' % q):
-            w = works.setdefault(item(r['f']), {'links': int(r['links']), 'name': r['name'], 'years': set(), 'albums': set()})
+        for r in wikidata.rows('''SELECT ?f ?links ?name ?title ?day ?a ?pages ?group WHERE { ?f wdt:P406 ?a ; wdt:P31/wdt:P279* wd:%s ; wikibase:sitelinks ?links . ?a wdt:P436 ?group ; wikibase:sitelinks ?pages .
+ FILTER(?links >= 5) OPTIONAL { ?f wdt:P577|wdt:P580 ?day } ?f rdfs:label ?name . FILTER(LANG(?name) IN ("en", "mul"))
+ OPTIONAL { ?page schema:about ?f ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title } }''' % q):
+            # The page's title when the label says something else: it is harder to change for fun.
+            title = re.sub(r' \([^()]*\)$', '', r.get('title', r['name']))
+            name = r['name'] if plain(r['name']) == plain(title) else title
+            w = works.setdefault(item(r['f']), {'links': int(r['links']), 'name': name, 'years': set(), 'albums': set()})
             if re.match(r'\d{4}-', r.get('day', '')):
                 w['years'].add(r['day'][:4])
             if MBID.fullmatch(r['group']):
