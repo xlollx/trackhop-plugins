@@ -107,6 +107,14 @@ class Conformance(unittest.TestCase):
 
         return Running(http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler))
 
+    def test_an_address_with_ipv6_alone_is_said(self):
+        def lookup(*families):
+            return lambda host, port, type: [(f, type, 6, '', ()) for f in families]
+
+        v4, v6 = conformance.socket.AF_INET, conformance.socket.AF_INET6
+        self.assertEqual([], conformance.no_ipv4('https://a.example.org/v1', lookup(v6, v4)))
+        self.assertIn('a.example.org has no IPv4 address', conformance.no_ipv4('https://a.example.org/v1', lookup(v6))[0])
+
     def test_broken_answers_are_reported(self):
         m = json.dumps(dict(demo.manifest(None), capabilities={'playlists': True}))
         m = json.loads(m)

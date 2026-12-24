@@ -1,11 +1,21 @@
 # The plugins hosted here
 
-**Songs by year** and **Songs by genre and language** are folders of JSON files on this repository's site. There is no server:
-nobody can see who reads which playlist, except GitHub, which serves the files.
+They are folders of JSON files on this repository's site. There is no server: nobody can see who reads which playlist, except
+GitHub, which serves the files.
+
+| Plugin | Playlists | From |
+|---|---|---|
+| **Songs by year** | 71 years and 8 decades | Wikidata |
+| **Songs by genre and language** | 38 genres, Christmas, 14 languages | Wikidata |
+| **Songs by country and region** | about 65 places | Wikidata |
+| **On this day in music** | 366 days, and this week | Wikidata |
+| **Song contests** | Eurovision by year and by country, Sanremo, Melodifestivalen, the winners | MusicBrainz |
+| **Soundtracks** | up to 300 films, 100 TV series, 100 games | MusicBrainz, chosen with Wikidata |
+| **Songs and their covers** | about 180 songs | MusicBrainz, chosen with Wikidata |
 
 ## What is in the lists
 
-Up to 100 songs each, at most five of the same artist. The first is the song with a Wikipedia page in the most languages. It is a
+**Those from Wikidata** hold up to 100 songs each (a day 30, this week 50), at most five of the same artist. The first is the song with a Wikipedia page in the most languages. It is a
 measure of how known a song is around the world, not of how good it is or how often it is played, and it has the
 habits of Wikipedia: songs of the Eurovision Song Contest, for one, have pages in many languages.
 
@@ -14,8 +24,24 @@ habits of Wikipedia: songs of the Eurovision Song Contest, for one, have pages i
 - **Languages** hold songs in that language only, from 1950 on. Songs with a political meaning are among them when they are
   well known: nobody picks or judges the songs.
 
-A wrong year or a missing performer is best corrected on [Wikidata](https://www.wikidata.org/): each song's address is in
-the files, and the lists follow within a week.
+- **Countries** go by the performers: a person's citizenship, where a group is from. With more than one citizenship, the country of
+  birth when it is among them. A song is in a list when all its performers are.
+- **Days** go by the first publication, when Wikidata knows the day. *This week in music* has the songs of the seven days from the
+  run on: a sync with it brings new songs every week.
+- **Christmas songs** are only those where it is clear who made them: a carol was sung by everybody.
+
+**Those from MusicBrainz** hold the songs of what they are about, in its order:
+
+- **Eurovision** has every entry, one recording each: a year begins with its winner, then goes by country. **Sanremo** (from 2011 on) and
+  **Melodifestivalen** (from 2001 on) are the songs of the contest's own yearly albums; Sanremo's older ones have other songs among them.
+- **Soundtracks** are one album each, the one with the most Wikipedia pages, in its first official edition. Not every song heard in a
+  film is on its album.
+- **Covers** begin with who made the song; then come the others who recorded it in a studio, the best known performer first (by the number of
+  Wikipedia pages about them), 40 at most.
+
+A wrong year or a missing performer is best corrected at the source: [Wikidata](https://www.wikidata.org/) or
+[MusicBrainz](https://musicbrainz.org/). Each song's address is in the files, and the lists follow within a week, the soundtracks and the covers
+within four.
 
 ## How they are made
 
@@ -33,7 +59,8 @@ The first time, start Data by hand (*Actions → Data → Run workflow*): until 
 ## By hand
 
 ```sh
-python3 generators/wikidata_songs.py --out data      # about ten minutes
+python3 generators/wikidata_songs.py --out data      # about twenty minutes
+python3 generators/musicbrainz_lists.py --out data   # over an hour the first time, then half an hour
 python3 tools/hosted.py --data data --out site
 python3 -m http.server -d site                       # http://localhost:8000/data/songs-by-year/playlists.json
 ```

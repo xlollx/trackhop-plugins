@@ -2,6 +2,7 @@
 
     python3 -m unittest discover -s tests
 """
+import datetime
 import glob
 import json
 import os
@@ -194,6 +195,26 @@ class Health(unittest.TestCase):
 
     def test_nothing_to_say(self):
         self.assertEqual('', health.report(health.look([demo()], call=lambda m: [], wait=self.fail)))
+
+    def test_a_list_nobody_signs_any_more(self):
+        now = datetime.datetime(2026, 12, 24, 6, tzinfo=datetime.timezone.utc)
+
+        def age(generated, why=()):
+            return health.old_list(now, lambda: ({'index': 1, 'generated': generated} if generated else None, list(why)))
+
+        self.assertEqual('', age('2026-12-14T06:00:01Z'))
+        old = age('2026-12-14T05:59:59Z')
+        self.assertIn('10 days', old)
+        self.assertIn('2026-12-14T05:59:59Z', old)
+        # No list, or one that does not say when it was made, is no better.
+        for text in (age(None, ['index.json: HTTP 404 `@someone`']), age('yesterday'), age(5)):
+            self.assertIn('could not be read', text)
+            self.assertNotIn('`@', text)
+        both = health.report({'org.example.b': ['no answer']}, old)
+        self.assertTrue(old.strip() in both and '### `org.example.b`' in both)
+        self.assertTrue(health.report({}, old).strip().startswith(old.strip()))
+        # A Monday or a Tuesday without a signature is seen the same week.
+        self.assertIn("cron: '17 6 * * 6'", read(os.path.join(ROOT, '.github', 'workflows', 'health.yml')))
 
 
 class Template(unittest.TestCase):

@@ -19,7 +19,7 @@ jobs:
   make:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
     outputs:
@@ -61,7 +61,11 @@ jobs:
           LOSSES: ${{ inputs.losses }}
         run: |
           if [ "$LOSSES" = true ]; then set -- --accept-losses; else set --; fi
-          python -I generators/wikidata_songs.py --out data "$@"
+          bad=0
+          python -I generators/wikidata_songs.py --out data "$@" || bad=1
+          # What does not fit in the time is made the week after, or at once with another run.
+          python -I generators/musicbrainz_lists.py --out data --minutes 25 "$@" || bad=1
+          exit "$bad"
       - name: Check every file
         run: python -I tools/hosted.py --data data --out site
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,7 +83,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write # pushes the branch "data"
-      actions: write # starts Publish
+      actions: write # starts Publish, where there is a site
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -97,10 +101,16 @@ jobs:
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -q -m "Playlists made by the Data workflow"
           git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" data:data
+      # Only where there is a site already: the first publication is somebody's choice, not this workflow's.
       - name: Publish them
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/dispatches" -f ref=main
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '(.private | not) and .has_pages')" = true ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/dispatches" -f ref=main
+          else
+            echo "The files are in the branch data. The repository is private or Pages is off: Publish was not started." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   source:
     needs: [make, keep]

@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(ROOT, 'generators'))
 
 import conformance  # noqa: E402
 import hosted  # noqa: E402
+import musicbrainz_lists as ml  # noqa: E402
 import static_plugin  # noqa: E402
 import wikidata_songs as ws  # noqa: E402
 
@@ -150,6 +151,10 @@ class Sources(unittest.TestCase):
         got, _ = self.ask(b'{"results": [1, 2', b'{"results": []}')
         self.assertEqual({'results': []}, got)
 
+    def test_what_is_not_there_is_not_a_source_that_is_down(self):
+        self.assertIsInstance(self.ask(self.http(404))[0], static_plugin.NotThere)
+        self.assertNotIsInstance(self.ask(self.http(503), tries=1)[0], static_plugin.NotThere)
+
     def test_a_no_is_not_asked_again(self):
         got, waits = self.ask(self.http(403))
         self.assertIsInstance(got, static_plugin.SourceError)
@@ -168,6 +173,9 @@ class Recorded(static_plugin.Source):
                                      'facts': [['label:en', 'Made up %d' % n], ['artist:en', 'Singer %d' % n, 'Q%d' % (n + 1000), 5]]}
         self.fail = fail
         self.queries = []
+        # Where performers are from, and where those with two countries were born. The made up ones are Italian.
+        self.homes = {'Q3659520': [], 'Q310012': ['Q38'], 'Q1744': ['Q30'], 'Q2561526': ['Q30', 'Q38'], 'Q185147': ['Q34', 'Q38', 'http://www.wikidata.org/.well-known/genid/1']}
+        self.born = {'Q2561526': ['Q30'], 'Q185147': ['Q145']}
 
     def json(self, url, data=None, headers=None):
         query = urllib.parse.parse_qs(data.decode())['query'][0]
@@ -175,12 +183,29 @@ class Recorded(static_plugin.Source):
         if self.fail and self.fail in query:
             raise static_plugin.SourceError('HTTP 503')
         rows = []
-        table = re.search(r'wdt:P31 wd:(Q\d+) .*links >= (\d+).*wdt:(P\d+) \?v', query)
-        if table:
-            kind, least, prop = table.group(1), int(table.group(2)), table.group(3)
+        uri = lambda q: q if q.startswith('http') else ws.ENTITY + q  # noqa: E731
+        makers = {s: [f[2] for f in x['facts'] if f[0] == 'artist:en'] for s, x in self.songs.items()}
+        table = re.search(r'wdt:P31 wd:(Q\d+) .*links >= (\d+).*(?:wdt:|p:)(P\d+)(?: \?v|/psv)', query)
+        home = re.search(r'wdt:P31 wd:(Q\d+) .*links >= (\d+).*wdt:P27\|wdt:P495 \?c', query)
+        some = re.search(r'VALUES \?s \{ (.*?) \} \?s wdt:(P\d+) \?v', query)
+        if table or home:
+            kind, least = (table or home).group(1), int((table or home).group(2))
             for s, x in self.songs.items():
                 if (kind == 'Q134556' or int(s[1:]) > 900000) and x['links'] >= least:
-                    rows += [{'s': ws.ENTITY + s, 'links': str(x['links']), 'v': v if prop == 'P577' else ws.ENTITY + v} for v in x[prop]]
+                    if home:
+                        rows += [{'p': ws.ENTITY + p, 'c': uri(c)} for p in makers[s] for c in self.homes.get(p, ['Q38'] if int(p[1:]) > 900000 else [])]
+                        continue
+                    prop = table.group(3)
+                    found = makers[s] if prop == 'P175' else x[prop]
+                    if 'timePrecision 11' in query:
+                        found = [v for v in found if v not in x.get('month', [])]
+                    if 'VALUES ?v' in query:
+                        found = [v for v in found if 'wd:%s ' % v in query]
+                    rows += [{'s': ws.ENTITY + s, 'links': str(x['links']), 'v': v if prop == 'P577' else ws.ENTITY + v} for v in found]
+        elif 'wdt:P19/wdt:P17' in query:
+            rows = [{'p': ws.ENTITY + p, 'c': ws.ENTITY + c} for p in re.findall(r'wd:(Q\d+)', query) for c in self.born.get(p, [])]
+        elif some:
+            rows = [{'s': ws.ENTITY + s, 'v': v} for s in re.findall(r'wd:(Q\d+)', some.group(1)) for v in self.songs[s][some.group(2)]]
         else:
             for s in re.findall(r'wd:(Q\d+)', query):
                 for k, v, *who in self.songs[s]['facts']:
@@ -188,13 +213,24 @@ class Recorded(static_plugin.Source):
         return {'results': {'bindings': [{k: {'type': 'literal', 'value': v} for k, v in r.items()} for r in rows]}}
 
 
+def only_these(test, plugins):
+    """A copy of the list with the plugins one generator makes, for tools/hosted.py."""
+    root = tempfile.mkdtemp()
+    test.addCleanup(shutil.rmtree, root)
+    os.mkdir(os.path.join(root, 'plugins'))
+    for p in plugins:
+        shutil.copy(os.path.join(ROOT, 'plugins', 'org.trackhop.%s.json' % p), os.path.join(root, 'plugins'))
+    return root
+
+
 class Songs(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 
-    def run_it(self, now=NOW, **kw):
+    def run_it(self, now=NOW, songs=None, **kw):
         source = Recorded(**kw)
+        source.songs.update(songs or {})
         code, out = quiet(ws.main, ['x', '--out', self.dir], ws.Wikidata(source), now)
         return code, out, source
 
@@ -224,6 +260,47 @@ class Songs(unittest.TestCase):
         self.assertIn('The Final Countdown - Europe', all_of_them, 'the ones the description names, not who sang it later')
         self.assertIn('Easy Lover - Philip Bailey, Phil Collins', all_of_them, 'in its order')
         self.assertIn('I Was Made for Lovin’ You - Kiss', all_of_them, 'the title of the page, not a label somebody changed')
+
+    @staticmethod
+    def made_up(first, count, **facts):
+        """As many songs as a list needs, each by somebody else."""
+        return {'Q%d' % n: dict({'links': 9, 'P577': ['1990-01-02T00:00:00Z'], 'P136': ['Q37073'], 'P407': ['Q1860'],
+                                 'facts': [['label:en', 'Song %d' % n], ['artist:en', 'Singer %d' % n, 'Q%d' % (n + 1000), 5]]}, **facts) for n in range(first, first + count)}
+
+    def test_countries(self):
+        self.run_it()
+        italy = self.titles('songs-by-country', 'country-italy')
+        self.assertEqual(['The Final Countdown - Europe', 'Nel blu dipinto di blu - Domenico Modugno'], italy,
+                         'with two countries and born in a third: of both. Born in one of them: of that one alone')
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'songs-by-country', 'playlist', 'country-sweden.json')), 'a few songs are not a list')
+
+    def test_days(self):
+        spring = datetime.datetime(2027, 4, 27, 3, 0, tzinfo=datetime.timezone.utc)
+        later = self.made_up(910001, 20, P577=['1999-05-08T00:00:00Z'])
+        again = self.made_up(920001, 20, P577=['1970-01-01T00:00:00Z', '2001-05-01T00:00:00Z'], month=['1970-01-01T00:00:00Z'])
+        self.run_it(now=spring, songs=dict(later, **again))
+        with open(os.path.join(self.dir, 'on-this-day', 'playlists.json'), encoding='utf-8') as f:
+            self.assertEqual([('this-week', 'This week in music'), ('day-05-01', '1 May'), ('day-05-08', '8 May')], [(p['id'], p['name']) for p in json.load(f)['playlists']], 'from today on')
+        day = self.playlist('on-this-day', 'day-05-01')
+        self.assertEqual(30, len(day['tracks']))
+        self.assertFalse([t for t in day['tracks'] if t['title'].startswith('Song 92')], 'known since 1970: 2001 is when it came out again')
+        self.assertIn('27 April to 3 May', self.playlist('on-this-day', 'this-week')['playlist']['description'])
+        # A week later all of its songs are others, and that is right for this one.
+        self.run_it(now=spring + datetime.timedelta(days=7), songs=dict(later, **again))
+        self.assertEqual(20, sum(t['title'].startswith('Song 91') for t in self.playlist('on-this-day', 'this-week')['tracks']))
+
+    def test_the_29th_of_february_has_its_list_every_year(self):
+        for year in (2027, 2028):
+            lists = ws.by_day(ws.Wikidata(Recorded()), datetime.datetime(year, 1, 5))
+            ids = [pid for pid, *_ in lists]
+            self.assertEqual((367, 367, 1), (len(ids), len(set(ids)), ids.count('day-02-29')), year)
+
+    def test_christmas_songs_are_those_somebody_made(self):
+        carols = self.made_up(930001, 5, links=90, P136=['Q503354'], facts=[['label:en', 'Silent Night'], ['artist:en', 'One', 'Q11', 9], ['artist:en', 'Two', 'Q12', 8]])
+        self.run_it(songs=dict(self.made_up(910001, 30, P136=['Q1443316'], P577=['1960-12-01T00:00:00Z']), **carols))
+        songs = [t['title'] for t in self.playlist('songs-by-genre', 'christmas')['tracks']]
+        self.assertEqual((30, False), (len(songs), 'Silent Night' in songs))
+        self.assertEqual(songs, [t['title'] for t in self.playlist('songs-by-genre', 'christmas-classics')['tracks']])
 
     def test_at_most_a_few_of_each_artist(self):
         tracks = {'Q%d' % n: {'id': 'Q%d' % n, 'title': 'T%d' % n, 'artists': ['Queen' if n < 50 else 'A%d' % n]} for n in range(1, 100)}
@@ -264,7 +341,7 @@ class Songs(unittest.TestCase):
                 source.json = lambda *a, **kw: {'results': {'bindings': [{k: {'value': v} for k, v in r.items()} for r in rows] if isinstance(rows, list) else rows}}
                 code, out = quiet(ws.main, ['x', '--out', self.dir], ws.Wikidata(source), NOW)
                 self.assertEqual(1, code)
-                self.assertEqual(2, out.count('What was there stays'), 'each plugin says it')
+                self.assertEqual(len(ws.PLUGINS), out.count('What was there stays'), 'each plugin says it')
                 self.assertEqual(before, {p: self.read_all(p) for p in ws.PLUGINS})
 
     def test_a_third_of_the_songs_missing_is_not_believed_unless_somebody_says_so(self):
@@ -303,7 +380,8 @@ class Songs(unittest.TestCase):
     def test_the_site_takes_them_and_refuses_a_broken_one(self):
         self.run_it()
         site = os.path.join(self.dir, 'site')
-        code, out = quiet(hosted.main, ['x', '--data', self.dir, '--out', site])
+        root = only_these(self, ws.PLUGINS)
+        code, out = quiet(hosted.main, ['x', '--data', self.dir, '--out', site], root)
         self.assertEqual((0, ''), (code, out.split('::warning::')[0]))
         with open(os.path.join(site, 'data', 'songs-by-year', 'manifest.json'), encoding='utf-8') as f:
             self.assertEqual('org.trackhop.songs-by-year', json.load(f)['id'])
@@ -317,7 +395,7 @@ class Songs(unittest.TestCase):
                     with open(path, 'w', encoding='utf-8') as f:
                         f.write(bad)
                 other = os.path.join(self.dir, 'site-' + why)
-                code, out = quiet(hosted.main, ['x', '--data', self.dir, '--out', other])
+                code, out = quiet(hosted.main, ['x', '--data', self.dir, '--out', other], root)
                 self.assertEqual(1, code)
                 self.assertIn('org.trackhop.songs-by-year: playlist/decade-1980s.json', out)
                 self.assertFalse(os.path.exists(other), 'nothing half published')
@@ -326,7 +404,7 @@ class Songs(unittest.TestCase):
 
     def test_hosted_plugins_are_the_ones_the_generators_make(self):
         bases = {m['web']['base'] for m in hosted.build_index.load(os.path.join(ROOT, 'plugins'))[0] if m['web'].get('base', '').startswith(conformance.HOSTED)}
-        self.assertTrue({hosted.PREFIX + p for p in ws.PLUGINS} <= bases)
+        self.assertEqual({hosted.PREFIX + p for p in [*ws.PLUGINS, *ml.PLUGINS]}, bases)
 
 
 if __name__ == '__main__':

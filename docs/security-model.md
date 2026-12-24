@@ -30,7 +30,8 @@ plugins, show misleading text under a plugin's name, and offer a bad one with th
 a revert, the publishing run, and up to a day until every Trackhop has looked.
 
 **The address itself is trusted.** The list signs a plugin's manifest, not its answers. If a plugin's server or domain changes hands,
-nothing here notices, unless the weekly [health](../.github/workflows/health.yml) call finds it broken.
+nothing here notices, unless the weekly [health](../.github/workflows/health.yml) call finds it broken. The same call opens its issue when the published list is over ten days old: a list that is never renewed keeps a
+plugin that was taken out working.
 
 **The plugins hosted here are part of `main`.** Their playlists come from `generators/`, which nobody's yes stands between: a bad
 generator, or false data at its source, reaches everybody who syncs one of those playlists within a week. Wikidata can be

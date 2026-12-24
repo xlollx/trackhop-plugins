@@ -11,9 +11,11 @@ query, resolve with --link. Never the write calls. Exit code 0: no problem; 1: p
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -181,6 +183,16 @@ class Plugin:
         return self.problems
 
 
+def no_ipv4(base, lookup=socket.getaddrinfo):
+    """What to say of an address no IPv4 leads to; nothing when one does, or when the name has none at all (the calls say that)."""
+    url = urllib.parse.urlsplit(base)
+    try:
+        found = {family for family, *_ in lookup(url.hostname, url.port or 443, type=socket.SOCK_STREAM)}
+    except OSError:
+        return []
+    return [] if socket.AF_INET in found else ['%s has no IPv4 address: Trackhop calls the plugins at a fixed address over IPv4 only' % url.hostname]
+
+
 def changed_web_plugins(base):
     """(id, base address) of the web plugins with a fixed address that a pull request adds or changes."""
     # Not the ones hosted here: their files are published after the merge.
@@ -214,7 +226,7 @@ def main(argv):
         targets = [(None, args[0], link)]
     bad = 0
     for pid, base, link in targets:
-        problems = Plugin(base).run(pid, link)
+        problems = no_ipv4(base) + Plugin(base).run(pid, link)
         for p in problems:
             print('%s: %s' % (pid or base, p))
         print('%s: %s' % (pid or base, 'ok' if not problems else '%d problem(s)' % len(problems)), file=sys.stderr)
