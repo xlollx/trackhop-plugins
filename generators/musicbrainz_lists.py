@@ -8,13 +8,14 @@ which song. Its genres, tags and ratings are not, and nothing here asks for them
 how well, comes from Wikidata (CC0 too), by the number of Wikipedia pages.
 
 Sources: MusicBrainz's web service, a request a second (docs/sources.md), and the Wikidata Query Service. An album or a song that has
-its playlist is asked for again every four weeks: they hardly change.
+its playlist is asked for again every four weeks: they hardly change. A plugin that takes longer than --minutes goes on at the next run.
 """
 import argparse
 import datetime
 import os
 import re
 import sys
+import time
 import unicodedata
 import urllib.parse
 import zlib
@@ -52,9 +53,17 @@ OTHER = re.compile(r'\b(live|remix(es)?|mix|demo|karaoke|instrumental|a ?cappell
 
 
 class MusicBrainz:
-    def __init__(self, source=None):
+    def __init__(self, source=None, clock=time.monotonic):
         # "Busy" is an everyday answer there: ask again, soon and more than once.
         self.source = source or Source(pause=1.1, tries=7, wait=3)
+        self.clock, self.end = clock, None
+
+    def give(self, minutes):
+        self.end = self.clock() + 60 * minutes
+
+    @property
+    def over(self):
+        return self.end is not None and self.clock() > self.end
 
     def get(self, path, **args):
         return self.source.json(API + path + '?' + urllib.parse.urlencode(dict(args, fmt='json')))
@@ -178,6 +187,9 @@ def soundtracks(mb, wikidata, folder, today):
             pid = '%s-%s' % (kind, q.lower())
             if not due(pid, folder, today):
                 continue
+            if mb.over:
+                print('soundtracks: the time is up, the rest at the next run')
+                return
             year = min(w['years'], default='')
             name = w['name'] + {'film': ' (%s)' % year if year else '', 'series': ' (TV series)', 'game': ' (game)'}[kind]
             about = 'Music from the %s%s: its best known album. %s' % ({'series': 'TV series'}.get(kind, kind), ' of ' + year if year else '', FROM)
@@ -194,6 +206,9 @@ def versions(mb, wikidata, folder, today):
     songs = [s for s in songs if s in known and len(works[s][1]) == 1 and MBID.fullmatch(min(works[s][1]))]
     found, people = {}, set()
     for s in songs:
+        if mb.over:
+            print('song-versions: the time is up, the rest at the next run')
+            break
         if due('song-' + s.lower(), folder, today):
             found[s] = {}
             for r in mb.get('work/' + min(works[s][1]), inc='recording-rels artist-credits')['relations']:
@@ -235,6 +250,7 @@ def main(argv, mb=None, wikidata=None, now=None):
     ap.add_argument('--out', required=True, help='folder with a folder per plugin; the last good files are read from it')
     ap.add_argument('--only', choices=sorted(PLUGINS))
     ap.add_argument('--accept-losses', action='store_true', help='take playlists that lost many songs too: after a change of the rules here, for example')
+    ap.add_argument('--minutes', type=float, default=600, help='for each plugin')
     args = ap.parse_args(argv[1:])
     now = now or datetime.datetime.now(datetime.timezone.utc)
     mb, wikidata = mb or MusicBrainz(), wikidata or Wikidata()
@@ -244,6 +260,7 @@ def main(argv, mb=None, wikidata=None, now=None):
             continue
         folder = Folder(os.path.join(args.out, plugin))
         order = {}
+        mb.give(args.minutes)
         try:
             pids, lists = lists_of(mb, wikidata, folder, now.date())
             order = {pid: i for i, pid in enumerate(pids)}

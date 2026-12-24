@@ -52,7 +52,7 @@ LANGUAGES = {
     'korean': ('Korean', 'Q9176'), 'portuguese': ('Portuguese', 'Q5146', 'Q750553'), 'russian': ('Russian', 'Q7737'),
     'spanish': ('Spanish', 'Q1321'), 'swedish': ('Swedish', 'Q9027'), 'turkish': ('Turkish', 'Q256'),
 }
-# With the states and the parts Wikidata names in their place. A place is here when it has 25 songs.
+# With the states and the parts Wikidata names in their place. A place is here when it has 20 songs.
 COUNTRIES = {
     'albania': ('Albania', 'Q222'), 'argentina': ('Argentina', 'Q414'), 'armenia': ('Armenia', 'Q399'), 'australia': ('Australia', 'Q408'),
     'austria': ('Austria', 'Q40'), 'azerbaijan': ('Azerbaijan', 'Q227'), 'belarus': ('Belarus', 'Q184'),
@@ -319,7 +319,7 @@ def by_country(wikidata, today):
     lists = []
     for k, (name, *_) in sorted(COUNTRIES.items(), key=lambda e: e[1][0].removeprefix('the ').casefold()):
         lists.append(('country-' + k, 'Songs from %s' % name, 'Songs by performers from %s, %s' % (name, KNOWN), best(
-            songs, lambda s, who: len(who) <= MAX_ARTISTS and all(k in home.get(p, ()) for p in who), 2, 300)))
+            songs, lambda s, who: len(who) <= MAX_ARTISTS and all(k in home.get(p, ()) for p in who), 2, 300), {'at_least': 20}))
     return lists
 
 

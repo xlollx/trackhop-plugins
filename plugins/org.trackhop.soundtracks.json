@@ -1,0 +1,27 @@
+{
+  "manifest": 1,
+  "id": "org.trackhop.soundtracks",
+  "kind": "web",
+  "name": "Soundtracks",
+  "version": "1.0.0",
+  "description": "The best known album of the music of up to 300 films, 100 TV series and 100 games. From the open data of MusicBrainz and Wikidata.",
+  "author": "Trackhop",
+  "license": "AGPL-3.0-only",
+  "source": "https://github.com/xlollx/trackhop-plugins",
+  "homepage": "https://github.com/xlollx/trackhop-plugins/blob/main/docs/hosted-plugins.md",
+  "official": true,
+  "minAppVersion": {
+    "android": "2.6.0",
+    "desktop": "2.6.0",
+    "docker": "2.6.0"
+  },
+  "capabilities": {
+    "playlists": true
+  },
+  "auth": {
+    "type": "none"
+  },
+  "web": {
+    "base": "https://xlollx.github.io/trackhop-plugins/data/soundtracks"
+  }
+}

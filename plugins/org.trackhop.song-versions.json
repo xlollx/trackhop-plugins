@@ -1,0 +1,27 @@
+{
+  "manifest": 1,
+  "id": "org.trackhop.song-versions",
+  "kind": "web",
+  "name": "Songs and their versions",
+  "version": "1.0.0",
+  "description": "A famous song by who made it, then by the best known of all the others who recorded it. From the open data of MusicBrainz and Wikidata.",
+  "author": "Trackhop",
+  "license": "AGPL-3.0-only",
+  "source": "https://github.com/xlollx/trackhop-plugins",
+  "homepage": "https://github.com/xlollx/trackhop-plugins/blob/main/docs/hosted-plugins.md",
+  "official": true,
+  "minAppVersion": {
+    "android": "2.6.0",
+    "desktop": "2.6.0",
+    "docker": "2.6.0"
+  },
+  "capabilities": {
+    "playlists": true
+  },
+  "auth": {
+    "type": "none"
+  },
+  "web": {
+    "base": "https://xlollx.github.io/trackhop-plugins/data/song-versions"
+  }
+}

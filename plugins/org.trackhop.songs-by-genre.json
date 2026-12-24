@@ -4,7 +4,7 @@
   "kind": "web",
   "name": "Songs by genre and language",
   "version": "1.0.0",
-  "description": "The best known songs of 38 genres, from blues to trap, and in 14 languages: the ones with a Wikipedia page in the most languages. New every week, from the open data of Wikidata.",
+  "description": "The best known songs of 38 genres, from blues to trap, for Christmas, and in 14 languages: the ones with a Wikipedia page in the most languages. New every week, from the open data of Wikidata.",
   "author": "Trackhop",
   "license": "AGPL-3.0-only",
   "source": "https://github.com/xlollx/trackhop-plugins",
