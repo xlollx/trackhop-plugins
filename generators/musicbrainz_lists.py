@@ -23,7 +23,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from static_plugin import Folder, Source, SourceError, text  # noqa: E402
+from static_plugin import Folder, NotThere, Source, SourceError, text  # noqa: E402
 from wikidata_songs import ENTITY, ISRC, Wikidata, item, plain  # noqa: E402
 
 API = 'https://musicbrainz.org/ws/2/'
@@ -49,7 +49,7 @@ SONGS = 400          # that many of the best known songs are looked at
 VERSIONS = (10, 40)  # at least, at most
 KNOWN_PERFORMER = 5  # Wikipedia pages
 # What a recording says of itself when it is not the plain one.
-OTHER = re.compile(r'\b(live|remix(es)?|mix|demo|karaoke|instrumental|a ?cappella|acoustic|edit|rehearsal|session|excerpt|medley|commentary|radio|tv|bootleg)\b', re.I)
+OTHER = re.compile(r'\b(live|remix(es)?|mix|demo|karaoke|instrumental|a ?cappella|acoustic|edit|rehearsal|session|excerpt|medley|commentary|radio|tv|bootleg|performance)\b', re.I)
 
 
 class MusicBrainz:
@@ -74,8 +74,11 @@ class MusicBrainz:
         return [(r.get('attribute-values', {}).get('number', ''), r[what.replace('-', '_')]) for r in answer['relations'] if r['target-type'] == what.replace('-', '_')]
 
     def album(self, group):
-        """The songs of an album's first official edition that has them; [] when it is not an album."""
-        answer = self.get('release', **{'release-group': group, 'inc': 'recordings artist-credits isrcs release-groups', 'limit': 100})
+        """The songs of an album's first official edition that has them; [] when it is not an album, or Wikidata's address for it leads nowhere."""
+        try:
+            answer = self.get('release', **{'release-group': group, 'inc': 'recordings artist-credits isrcs release-groups', 'limit': 100})
+        except NotThere:
+            return []
         editions = []
         for r in answer['releases']:
             songs = [s for s in (track(t['recording'], t.get('artist-credit'), t.get('title')) for m in r.get('media', []) for t in m.get('tracks', [])) if s]
@@ -203,7 +206,8 @@ def versions(mb, wikidata, folder, today):
     works = wikidata.table('P435', 15)
     songs = sorted(works, key=lambda s: (-works[s][0], int(s[1:])))[:SONGS]
     known = wikidata.details(songs)
-    songs = [s for s in songs if s in known and len(works[s][1]) == 1 and MBID.fullmatch(min(works[s][1]))]
+    # Nor a song everybody sang and nobody made: whose recording comes first would be anybody's guess.
+    songs = [s for s in songs if s in known and s in wikidata.sure and len(works[s][1]) == 1 and MBID.fullmatch(min(works[s][1]))]
     found, people = {}, set()
     for s in songs:
         if mb.over:
@@ -211,7 +215,11 @@ def versions(mb, wikidata, folder, today):
             break
         if due('song-' + s.lower(), folder, today):
             found[s] = {}
-            for r in mb.get('work/' + min(works[s][1]), inc='recording-rels artist-credits')['relations']:
+            try:
+                relations = mb.get('work/' + min(works[s][1]), inc='recording-rels artist-credits')['relations']
+            except NotThere:
+                continue
+            for r in relations:
                 rec = r.get('recording') or {}
                 t = track(rec) if r['type'] == 'performance' and set(r['attributes']) <= {'cover'} and not OTHER.search(rec['disambiguation'] + ' ' + rec['title']) else None
                 if t:

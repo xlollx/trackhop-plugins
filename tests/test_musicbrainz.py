@@ -15,10 +15,11 @@ import sys
 import tempfile
 import unittest
 import urllib.parse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 sys.path.insert(0, os.path.join(ROOT, 'generators'))
 
@@ -26,6 +27,7 @@ import hosted  # noqa: E402
 import musicbrainz_lists as ml  # noqa: E402
 import static_plugin  # noqa: E402
 import wikidata_songs as ws  # noqa: E402
+from test_generators import only_these  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 22, 3, 0, tzinfo=datetime.timezone.utc)
 
@@ -60,7 +62,7 @@ class Recorded(static_plugin.Source):
 
     def __init__(self, fail=None):
         super().__init__(sleep=lambda s: None)
-        self.fail, self.asked_for = fail, []
+        self.fail, self.asked_for, self.gone = fail, [], ()
         eighties = [recording(500 + i, 'Song %d' % i, 'Group %d' % i) for i in range(12)]
         self.answers = {
             'series/' + ml.EUROVISION: {'relations': [{'target-type': 'series', 'series': {'id': mbid(1000 + i), 'name': '%s in the Eurovision Song Contest' % c}, 'attribute-values': {}}
@@ -84,17 +86,19 @@ class Recorded(static_plugin.Source):
                                                            + [recording(860, '[silence]', 'Carmen'), recording(861, 'Trailer', 'Carmen', video=True), recording(862, 'Voices', '[dialogue]')])]},
             'release/' + mbid(4002): {'releases': [edition([recording(870, 'The one song', 'Rembrandts')], kind='Single')]},
             'release/' + mbid(4003): {'releases': [edition([recording(880 + i, 'Calm %d' % i, 'C418') for i in range(7)])]},
-            'work/' + mbid(5001): {'relations': [relation(rec, type='performance', attributes=at) for rec, at in [
+            'work/' + mbid(90001): {'relations': [relation(rec, type='performance', attributes=at) for rec, at in [
                 (recording(900, 'Hallelujah', 'Leonard Cohen', isrcs=['x']), []), (recording(901, 'Hallelujah', 'Leonard Cohen', disambiguation='live, 1985'), []), (recording(902, 'Hallelujah (live)', 'Jeff Buckley'), ['cover']),
                 (recording(903, 'Hallelujah', 'Jeff Buckley'), ['cover']), (recording(904, 'Hallelujah', 'Nobody Knows Me'), ['cover']), (recording(905, 'Hallelujah', 'John Cale'), ['cover', 'live'])]
                 + [(recording(910 + i, 'Hallelujah', 'Singer %c' % (65 + i)), ['cover']) for i in range(10)]]},
             # No recording of who made it: a list of copies.
-            'work/' + mbid(5002): {'relations': [relation(recording(950 + i, 'Yesterday', 'Singer %c' % (65 + i)), type='performance', attributes=['cover']) for i in range(12)]},
+            'work/' + mbid(90002): {'relations': [relation(recording(950 + i, 'Yesterday', 'Singer %c' % (65 + i)), type='performance', attributes=['cover']) for i in range(12)]},
         }
 
     def json(self, url, data=None, headers=None):
         what = urllib.parse.parse_qs(data.decode())['query'][0] if data else urllib.parse.unquote_plus(url)
         self.asked_for.append(what)
+        if any(g in what for g in self.gone):
+            raise static_plugin.NotThere('HTTP 404')
         if self.fail and self.fail in what:
             raise static_plugin.SourceError('HTTP 503')
         return {'results': {'bindings': [{k: {'value': str(v)} for k, v in r.items()} for r in self.table(what)]}} if data else self.answer(url)
@@ -113,7 +117,7 @@ class Recorded(static_plugin.Source):
                 {'f': uri(79784), 'links': 110, 'name': 'Friends', 'a': uri(3), 'pages': 25, 'group': mbid(4002)}], [{'f': uri(49740), 'links': 156, 'name': 'Minecraft', 'a': uri(4), 'pages': 9, 'group': mbid(4003)}]
             return film if 'Q11424' in query else series if 'Q5398426' in query else game
         if 'wdt:P435' in query:
-            return [{'s': uri(11), 'links': 40, 'v': mbid(5001)}, {'s': uri(12), 'links': 50, 'v': mbid(5002)}] if 'wd:Q7366' in query else [{'s': uri(13), 'links': 15, 'v': 'not an id'}]
+            return [{'s': uri(11), 'links': 40, 'v': mbid(90001)}, {'s': uri(12), 'links': 50, 'v': mbid(90002)}] if 'wd:Q7366' in query else [{'s': uri(13), 'links': 15, 'v': 'not an id'}]
         if 'wdt:P434' in query:
             return [{'m': m, 'links': {'Jeff Buckley': 60, 'Leonard Cohen': 90}.get(name, 5 + ord(name[-1]) - 65)} for name in ['Jeff Buckley', 'Leonard Cohen', 'John Cale'] + ['Singer %c' % (65 + i) for i in range(12)]
                     for m in [credit(name)[0]['artist']['id']] if m in query]
@@ -129,6 +133,7 @@ class Lists(unittest.TestCase):
     def run_it(self, *args, now=NOW, fail=None, clock=None, **answers):
         source = Recorded(fail)
         source.answers.update(answers.get('answers', {}))
+        source.gone = answers.get('gone', ())
         out = io.StringIO()
         with redirect_stdout(out):
             code = ml.main(['x', '--out', self.dir, *args], ml.MusicBrainz(source, *([clock] if clock else [])), ws.Wikidata(source), now)
@@ -210,16 +215,22 @@ class Lists(unittest.TestCase):
                 self.run_it('--only', 'soundtracks', now=later, answers={'release/' + mbid(4001): strange})
                 self.assertEqual(['Circle %d' % i for i in range(6)], [t['title'] for t in self.read('soundtracks', 'playlist', 'film-q36479.json')['tracks']])
 
+    def test_one_address_that_leads_nowhere_is_not_a_source_that_is_down(self):
+        code, out, _ = self.run_it(gone=(mbid(4001), mbid(90002)))
+        self.assertEqual((0, ['game-q49740'], ['song-q11']), (code, self.offered('soundtracks'), self.offered('song-versions')), out)
+
     def test_nothing_the_first_time(self):
-        self.assertEqual(1, self.run_it(fail='')[0] if False else self.run_it(fail='e')[0])
+        self.assertEqual(1, self.run_it(fail='e')[0])
         self.assertEqual([], os.listdir(self.dir))
 
     def test_the_site_takes_them(self):
         self.run_it()
         names = {p: {q['name'] for q in self.read(p, 'playlists.json')['playlists']} for p in ml.PLUGINS}
         self.assertIn('Hallelujah (Leonard Cohen), and its versions', names['song-versions'])
-        problems = [p for plugin in ml.PLUGINS for p in hosted.check(os.path.join(self.dir, plugin))] if hasattr(hosted, 'check') else []
-        self.assertEqual([], problems)
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = hosted.main(['x', '--data', self.dir, '--out', os.path.join(self.dir, 'site')], only_these(self, ml.PLUGINS))
+        self.assertEqual((0, ''), (code, out.getvalue().split('::warning::')[0]))
 
 
 if __name__ == '__main__':

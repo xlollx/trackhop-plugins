@@ -19,7 +19,7 @@ jobs:
   make:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
     outputs:
@@ -61,7 +61,11 @@ jobs:
           LOSSES: ${{ inputs.losses }}
         run: |
           if [ "$LOSSES" = true ]; then set -- --accept-losses; else set --; fi
-          python -I generators/wikidata_songs.py --out data "$@"
+          bad=0
+          python -I generators/wikidata_songs.py --out data "$@" || bad=1
+          # What does not fit in the time is made the week after, or at once with another run.
+          python -I generators/musicbrainz_lists.py --out data --minutes 25 "$@" || bad=1
+          exit "$bad"
       - name: Check every file
         run: python -I tools/hosted.py --data data --out site
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -105,7 +105,7 @@ class Wikidata:
         for kind in KINDS:
             rows = self.rows('SELECT DISTINCT ?s ?links ?v WHERE { ?s wdt:P31 wd:%s ; wikibase:sitelinks ?links . FILTER(?links >= %d) ?s wdt:P175 [] ; %s }'
                              % (kind, least, what))
-            if not rows and kind in KINDS[:3]:
+            if not rows and kind in KINDS[:3] and not only:
                 raise SourceError('no song at all of kind %s' % kind)
             for r in rows:
                 if not r.get('links', '').isdigit() or 'v' not in r:
@@ -330,11 +330,13 @@ def by_day(wikidata, today):
     of = {}
     for s in best(days, lambda s, _: s in first, 3, len(days)):
         of.setdefault(first[s][5:10], []).append(s)
-    dates = [today + datetime.timedelta(days=i) for i in range(366)]
+    dates = [datetime.date(2024, 1, 1) + datetime.timedelta(days=i) for i in range(366)]  # a year with a 29 February
+    now = dates.index(datetime.date(2024, today.month, today.day))
+    dates = dates[now:] + dates[:now]
     week = {s for d in dates[:7] for s in of.get(d.strftime('%m-%d'), ())}
     lists = [('this-week', 'This week in music', 'Songs first published on these seven days of the year, from %s to %s, %s New songs every week.'
-              % (day_name(dates[0]), day_name(dates[6]), KNOWN), best(days, lambda s, _: s in week, 3, 120), {'size': 50, 'may_lose': 1})]
-    for d in [d for d in dates[:365] if d.strftime('%m-%d') != '02-29'] + [datetime.date(2024, 2, 29)]:
+              % (day_name(dates[0]), day_name(dates[6]), KNOWN), best(days, lambda s, _: s in week, 3, 120), {'size': 50, 'at_least': 10, 'may_lose': 1})]
+    for d in dates:
         lists.append(('day-' + d.strftime('%m-%d'), day_name(d), 'Songs first published on %s, in any year, %s' % (day_name(d), KNOWN),
                       of.get(d.strftime('%m-%d'), [])[:45], {'size': 30, 'at_least': 10}))
     return lists

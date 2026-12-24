@@ -28,6 +28,10 @@ class SourceError(Exception):
     """The source did not answer, or not with what was expected."""
 
 
+class NotThere(SourceError):
+    """The source answered that it has no such thing (HTTP 404)."""
+
+
 def user_agent():
     """Says who asks and where to complain: sources want it. On GitHub, this repository's address."""
     contact = os.environ.get('GENERATOR_CONTACT') or (
@@ -67,6 +71,8 @@ class Source:
                 return json.loads(raw.decode('utf-8'))
             except urllib.error.HTTPError as e:
                 why = 'HTTP %d' % e.code
+                if e.code == 404:
+                    raise NotThere(why) from None
                 if e.code not in (408, 425, 429) and e.code < 500:
                     break
                 asked_for = e.headers.get('Retry-After', '') if e.headers else ''

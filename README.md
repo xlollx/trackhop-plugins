@@ -22,8 +22,13 @@ A plugin is an address on the web that gives Trackhop playlists. Trackhop reads 
 <!-- plugins:start (made by tools/plugin_table.py) -->
 | Plugin | What it does | By | Source |
 |---|---|---|---|
-| **Songs by genre and language**<br>`org.trackhop.songs-by-genre` | The best known songs of 38 genres, from blues to trap, and in 14 languages&#58; the ones with a Wikipedia page in the most languages. New every week, from the open data of Wikidata.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
+| **On this day in music**<br>`org.trackhop.on-this-day` | The best known songs first published on each day of the year, and one playlist of this week that changes every Tuesday. From the open data of Wikidata.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
+| **Song contests**<br>`org.trackhop.song-contests` | Every song of Eurovision since 1956, by year and by country; Sanremo since 2011 and Melodifestivalen since 2001, by year; and the winners of each. From the open data of MusicBrainz.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
+| **Songs and their versions**<br>`org.trackhop.song-versions` | A famous song by who made it, then by the best known of all the others who recorded it. From the open data of MusicBrainz and Wikidata.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
+| **Songs by country and region**<br>`org.trackhop.songs-by-country` | The best known songs by performers from 65 countries and regions, from Albania to Ukraine&#58; the ones with a Wikipedia page in the most languages. New every week, from the open data of Wikidata.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
+| **Songs by genre and language**<br>`org.trackhop.songs-by-genre` | The best known songs of 38 genres, from blues to trap, for Christmas, and in 14 languages&#58; the ones with a Wikipedia page in the most languages. New every week, from the open data of Wikidata.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
 | **Songs by year**<br>`org.trackhop.songs-by-year` | The best known songs of every year since 1956 and of every decade&#58; the ones with a Wikipedia page in the most languages. New every week, from the open data of Wikidata.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
+| **Soundtracks**<br>`org.trackhop.soundtracks` | The best known album of the music of up to 300 films, 100 TV series and 100 games. From the open data of MusicBrainz and Wikidata.<br>playlists · official sources | Trackhop | [code](https://github.com/xlollx/trackhop-plugins) |
 <!-- plugins:end -->
 
 ## Using one
