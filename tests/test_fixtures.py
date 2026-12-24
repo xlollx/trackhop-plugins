@@ -59,7 +59,20 @@ class Fixtures(unittest.TestCase):
                     self.assertEqual((play, play), (code == 1, bool(build_index.load(d)[1])), said.getvalue())
         for name, text in fixtures('valid'):
             self.assertEqual([], validate.store_words(json.loads(text)), name)
-        self.assertEqual([], validate.store_words({'play': True, 'name': 'Pineapple bridges', 'description': 'The bridged amazons'}), 'whole words')
+
+    def test_store_words_as_the_eye_reads_them(self):
+        def said(text, field='description'):
+            return bool(validate.store_words(dict({'play': True}, **({'auth': {'type': 'key', 'label': text}} if field == 'label' else {field: text}))))
+
+        for text in ('YouTubeMusic', 'ytmusic', 'YT Music', 'You Tube', 'Sound Cloud', 'sound-cloud', 'bridges', 'MyBridge', 'APKs', 'OpenAPK', 'F Droid', 'F\u2011Droid',
+                     'S\u043eundCloud', '\u0410mazon', '\uff39\uff4f\uff55\uff34\uff55\uff42\uff45', 'Y0uTube', 'Br\u00eddge', 'q\u1d0fbuz', 'Git Hub', 'sideloading', 'Unofficially'):
+            for field in ('name', 'description', 'notice', 'author', 'label'):
+                with self.subTest(text, field=field):
+                    self.assertTrue(said(text, field))
+        for text in ('Songs from films', 'A park in the map', 'Cambridge songs', 'Tracks for you, tubes and clouds of sound', 'The best known songs of 38 genres', '\u041f\u0435\u0441\u043d\u0438 \u0433\u043e\u0434\u0430'):
+            with self.subTest(text):
+                self.assertFalse(said(text))
+        self.assertEqual([], validate.store_words({'play': False, 'name': 'YouTube'}))
 
     def test_strict_json(self):
         for text in ('{"a": 1, "a": 2}', '{"a": 1,}', '{"a": NaN}', '{"a": Infinity}', '{"a": hello}', '{"a": 01}'):

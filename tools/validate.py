@@ -224,15 +224,32 @@ def problems(text, file_name=None):
 
 # What the texts of the store versions never say (StoreTextsTest in the app): another way to get Trackhop, an app to
 # install, a service they do not have. Those versions show a "play": true plugin's texts as they are.
-STORE_WORDS = re.compile(r'\b(bridge|apk|sideload\w*|github|f-?droid|obtainium|unofficial(ly)?|amazon|anghami|audiomack|gaana|liveone|qobuz|soundcloud|youtube)\b', re.I)
+# At the start of a word, whatever follows ("bridges", "YouTubeMusic"), with or without a space inside.
+STORE_WORDS = re.compile(r'(?<![^\W_])(bridge|apk|side_?load|git_?hub|f_?droid|obtainium|unofficial|amazon|anghami|audio_?mack|gaana|live_?one|qobuz|sound_?cloud|you_?tube|yt_?music)'
+                         .replace('_?', r'[\W_]?'))
+# Letters of other alphabets and digits, each over the Latin letter the eye takes it for (after NFKD and lower case).
+LOOK_ALIKE = dict(zip(map(ord, (
+    '\u0430\u0432\u0435\u04bb\u0456\u0458\u043a\u043c\u043d\u043e\u0440\u0441\u0442\u0443\u0445\u0501\u0455\u051b\u051d\u0433\u043f\u04cf'  # Cyrillic
+    '\u03b1\u03b2\u03b5\u03b7\u03b9\u03ba\u03bd\u03bf\u03c1\u03c4\u03c5\u03c7\u03c9'  # Greek
+    '\u1d00\u0299\u1d04\u1d05\u1d07\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\u0280\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22'  # small capitals
+    '\u0251\u0131\u058501')),
+    'abehijkmhopctyxdsqwrnl' 'abenikvoptuxw' 'abcdeghijklmnoprtuvwyz' 'aiooi', strict=True))
+
+
+def as_read(text):
+    """[text] in small Latin letters as the eye reads them, twice: as it is, and with a space where a capital starts a word ("OpenAPK")."""
+    flat = ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
+    return [t.lower().translate(LOOK_ALIKE) for t in (flat, re.sub(r'(?<=[a-z0-9])(?=[A-Z])', ' ', flat))]
 
 
 def store_words(m):
     """The words of STORE_WORDS in a manifest that asks for a place in the store versions. This list's rule, not the app's."""
     if m.get('play') is not True:
         return []
-    return ['%s: the store versions of Trackhop do not say "%s" ("play": true)' % (field, found.group(0))
-            for field in ('name', 'description', 'notice', 'author') for found in [STORE_WORDS.search(str(m.get(field) or ''))] if found]
+    auth = m.get('auth')
+    said = [(field, m.get(field)) for field in ('name', 'description', 'notice', 'author')] + [('auth.label', auth.get('label') if isinstance(auth, dict) else None)]
+    found = [(field, next(filter(None, map(STORE_WORDS.search, as_read(str(text or '')))), None)) for field, text in said]
+    return ['%s: the store versions of Trackhop do not say "%s" ("play": true)' % (field, hit.group(0)) for field, hit in found if hit]
 
 
 def main(argv):

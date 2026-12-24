@@ -1,9 +1,10 @@
-# Once a week, every listed plugin called the way Trackhop calls it. One issue says which are down; it is
-# updated, not repeated, and closes when all of them answer again.
+# Once a week, every listed plugin called the way Trackhop calls it, and the age of the published list. One issue says which are
+# down and whether the list is over ten days old; it is updated, not repeated, and closes when all is well again.
+# On Saturday: the list is signed on Monday and Tuesday, and a week without it is over ten days by then.
 name: Health
 on:
   schedule:
-    - cron: '17 6 * * 3'
+    - cron: '17 6 * * 6'
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -37,7 +38,7 @@ jobs:
       - name: Tools
         if: steps.repository.outputs.public == 'true'
         run: pip install --require-hashes -r tools/requirements.txt
-      - name: Call every plugin
+      - name: Call every plugin, and look at the list's age
         if: steps.repository.outputs.public == 'true'
         run: python -I tools/health.py --out report.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -62,7 +63,7 @@ jobs:
       - name: Open, update or close the issue
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: Listed plugins that do not answer
+          TITLE: The plugin list needs a look
         run: |
           set -euo pipefail
           issue=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
@@ -74,6 +75,6 @@ jobs:
               gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -F body=@report.md --silent
             fi
           elif [ -n "$issue" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/issues/$issue/comments" -f body="Every listed plugin answers again." --silent
+            gh api "repos/$GITHUB_REPOSITORY/issues/$issue/comments" -f body="Every listed plugin answers, and the list is new enough." --silent
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -f state=closed --silent
           fi

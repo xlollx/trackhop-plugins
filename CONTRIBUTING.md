@@ -30,7 +30,7 @@ merges, with squash, and you stay the author. The list is published a few minute
 - **Anything else** is `"official": false`, with a plain `notice` of what it does and what can go wrong. It is
   never offered in the store versions of Trackhop. The maintainer may still say no.
 - **`"play": true`** asks for a place in the store versions too. Official plugins only, the maintainer
-  decides on each, and the texts name no other store, no app to install and no service those versions do not have.
+  decides on each, and the texts (the key's label too) name no other store, no app to install and no service those versions do not have.
 - **No passwords.** A plugin that needs an account takes a key the user pastes (`"auth": {"type": "key"}`).
 - **No data about people.** Do not keep who asks, and say so in your plugin's page.
 - **Never an empty or shorter playlist because something went wrong.** Answer an error: a sync that removes songs would
