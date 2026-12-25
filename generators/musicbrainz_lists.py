@@ -55,8 +55,8 @@ OTHER = re.compile(r'\b(live|remix(es)?|mix|demo|karaoke|instrumental|a ?cappell
 class MusicBrainz:
     def __init__(self, source=None, clock=time.monotonic):
         # "Busy" is an everyday answer there: ask again, soon and more than once.
-        self.source = source or Source(pause=1.1, tries=7, wait=3)
-        self.clock, self.end = clock, None
+        self.source = source or Source(pause=1.1, tries=6, wait=3)
+        self.clock, self.end, self.failed = clock, None, 0
 
     def give(self, minutes):
         self.end = self.clock() + 60 * minutes
@@ -68,17 +68,29 @@ class MusicBrainz:
     def get(self, path, **args):
         return self.source.json(API + path + '?' + urllib.parse.urlencode(dict(args, fmt='json')))
 
+    def one(self, ask, *args):
+        """What [ask] gives for one album or song of many, None when the source is too busy for it: the next is asked for. Three in a row, and it is down."""
+        try:
+            got = ask(*args)
+        except NotThere:
+            got = []
+        except SourceError as e:
+            self.failed += 1
+            if self.failed >= 3:
+                raise
+            print('%.60s: %s, left for the next run' % (args[0], e))
+            return None
+        self.failed = 0
+        return got
+
     def series(self, sid, what):
         """[(number, what is in it)] of a series: `recording`, `release-group` or `series`."""
         answer = self.get('series/' + sid, inc=what + '-rels' + (' artist-credits' if what == 'recording' else ''))
         return [(r.get('attribute-values', {}).get('number', ''), r[what.replace('-', '_')]) for r in answer['relations'] if r['target-type'] == what.replace('-', '_')]
 
     def album(self, group):
-        """The songs of an album's first official edition that has them; [] when it is not an album, or Wikidata's address for it leads nowhere."""
-        try:
-            answer = self.get('release', **{'release-group': group, 'inc': 'recordings artist-credits isrcs release-groups', 'limit': 100})
-        except NotThere:
-            return []
+        """The songs of an album's first official edition that has them; [] when it is not an album."""
+        answer = self.get('release', **{'release-group': group, 'inc': 'recordings artist-credits isrcs release-groups', 'limit': 100})
         editions = []
         for r in answer['releases']:
             songs = [s for s in (track(t['recording'], t.get('artist-credit'), t.get('title')) for m in r.get('media', []) for t in m.get('tracks', [])) if s]
@@ -86,11 +98,17 @@ class MusicBrainz:
                 editions.append((r.get('date') or '9', r['id'], songs))
         return min(editions)[2] if editions else []
 
+    def work(self, wid):
+        return self.get('work/' + wid, inc='recording-rels artist-credits')['relations']
+
+    def recordings(self, ids):
+        return self.get('recording', query='rid:(%s)' % ' OR '.join(ids), limit=100)['recordings']
+
     def with_codes(self, tracks):
-        """The same tracks, with their ISRC where MusicBrainz has one."""
+        """The same tracks, with their ISRC where MusicBrainz has one and says it."""
         ids, codes = sorted({t['id'] for t in tracks if 'isrc' not in t}), {}
         for i in range(0, len(ids), 100):
-            for r in self.get('recording', query='rid:(%s)' % ' OR '.join(ids[i:i + 100]), limit=100)['recordings']:
+            for r in self.one(self.recordings, ids[i:i + 100]) or []:
                 codes[r['id']] = isrc(r)
         return [dict(t, isrc=codes[t['id']]) if codes.get(t['id']) else t for t in tracks]
 
@@ -202,7 +220,14 @@ def soundtracks(mb, wikidata, folder, today):
             year = min(w['years'], default='')
             name = w['name'] + {'film': ' (%s)' % year if year else '', 'series': ' (TV series)', 'game': ' (game)'}[kind]
             about = 'Music from the %s%s: its best known album. %s' % ({'series': 'TV series'}.get(kind, kind), ' of ' + year if year else '', FROM)
-            tracks = next(filter(None, (mb.album(g) for _, _, g in sorted(w['albums'])[:3])), [])
+            tracks = []
+            for _, _, group in sorted(w['albums'])[:3]:
+                tracks = mb.one(mb.album, group)
+                if tracks != []:
+                    break
+            # Not answered: the second best album would take the place of the first.
+            if tracks is None:
+                continue
             yield pid, name, about, once(tracks)[:MAX_SOUNDTRACK], 5
     return ['%s-%s' % (kind, q.lower()) for kind, q, _ in lists], made()
 
@@ -221,11 +246,7 @@ def covers(mb, wikidata, folder, today):
             break
         if due('song-' + s.lower(), folder, today):
             found[s] = {}
-            try:
-                relations = mb.get('work/' + min(works[s][1]), inc='recording-rels artist-credits')['relations']
-            except NotThere:
-                continue
-            for r in relations:
+            for r in mb.one(mb.work, min(works[s][1])) or []:
                 rec = r.get('recording') or {}
                 t = track(rec) if r['type'] == 'performance' and set(r['attributes']) <= {'cover'} and not OTHER.search(rec['disambiguation'] + ' ' + rec['title']) else None
                 if t:

@@ -66,8 +66,9 @@ jobs:
           # What does not fit in the time is made the week after, or at once with another run.
           python -I generators/musicbrainz_lists.py --out data --minutes 25 "$@" || bad=1
           exit "$bad"
+      # Publish wants every plugin's files. Here what one source gave is kept when another is down the first time.
       - name: Check every file
-        run: python -I tools/hosted.py --data data --out site
+        run: python -I tools/hosted.py --data data --out site --made
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: data

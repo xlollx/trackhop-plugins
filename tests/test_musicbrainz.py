@@ -62,7 +62,7 @@ class Recorded(static_plugin.Source):
 
     def __init__(self, fail=None):
         super().__init__(sleep=lambda s: None)
-        self.fail, self.asked_for, self.gone = fail, [], ()
+        self.fail, self.asked_for, self.gone, self.busy = fail, [], (), ()
         eighties = [recording(500 + i, 'Song %d' % i, 'Group %d' % i) for i in range(12)]
         self.answers = {
             'series/' + ml.EUROVISION: {'relations': [{'target-type': 'series', 'series': {'id': mbid(1000 + i), 'name': '%s in the Eurovision Song Contest' % c}, 'attribute-values': {}}
@@ -99,6 +99,8 @@ class Recorded(static_plugin.Source):
         self.asked_for.append(what)
         if any(g in what for g in self.gone):
             raise static_plugin.NotThere('HTTP 404')
+        if any(g in what for g in self.busy):
+            raise static_plugin.SourceError('HTTP 503')
         if self.fail and self.fail in what:
             raise static_plugin.SourceError('HTTP 503')
         return {'results': {'bindings': [{k: {'value': str(v)} for k, v in r.items()} for r in self.table(what)]}} if data else self.answer(url)
@@ -133,7 +135,7 @@ class Lists(unittest.TestCase):
     def run_it(self, *args, now=NOW, fail=None, clock=None, **answers):
         source = Recorded(fail)
         source.answers.update(answers.get('answers', {}))
-        source.gone = answers.get('gone', ())
+        source.gone, source.busy = answers.get('gone', ()), answers.get('busy', ())
         out = io.StringIO()
         with redirect_stdout(out):
             code = ml.main(['x', '--out', self.dir, *args], ml.MusicBrainz(source, *([clock] if clock else [])), ws.Wikidata(source), now)
@@ -220,6 +222,38 @@ class Lists(unittest.TestCase):
     def test_one_address_that_leads_nowhere_is_not_a_source_that_is_down(self):
         code, out, _ = self.run_it(gone=(mbid(4001), mbid(90002)))
         self.assertEqual((0, ['game-q49740'], ['song-q11']), (code, self.offered('soundtracks'), self.offered('song-covers')), out)
+
+    def test_too_busy_for_one_is_not_down_for_all(self):
+        code, out, _ = self.run_it(busy=(mbid(4001), mbid(90002)))
+        self.assertEqual((0, ['game-q49740'], ['song-q11']), (code, self.offered('soundtracks'), self.offered('song-covers')), out)
+        self.assertIn(mbid(4001) + ': HTTP 503, left for the next run', out)
+        self.run_it()
+        self.assertEqual(['film-q36479', 'game-q49740'], self.offered('soundtracks'))
+
+    def test_the_second_album_never_takes_the_place_of_one_that_was_not_answered(self):
+        albums = {'release/' + mbid(4009): {'releases': [edition([recording(9900 + i, 'Other %d' % i, 'Elton') for i in range(6)])]}}
+        table = Recorded.table
+
+        def two(source, query):
+            rows = table(source, query)
+            return rows + [dict(rows[0], a=ws.ENTITY + 'Q9', pages=1, group=mbid(4009))] if 'P406' in query and 'Q11424' in query else rows
+
+        self.addCleanup(setattr, Recorded, 'table', table)
+        Recorded.table = two
+        self.run_it('--only', 'soundtracks', busy=(mbid(4001),), answers=albums)
+        self.assertEqual(['game-q49740'], self.offered('soundtracks'))
+        self.run_it('--only', 'soundtracks', gone=(mbid(4001),), answers=albums)
+        self.assertEqual('Other 0 - Elton', self.songs('soundtracks', 'film-q36479')[0], 'an address that leads nowhere is another matter')
+
+    def test_three_in_a_row_and_it_is_down(self):
+        code, out, source = self.run_it('--only', 'soundtracks', busy=('release-group',))
+        self.assertEqual(1, code)
+        self.assertEqual(3, sum('release-group' in a for a in source.asked_for))
+        self.assertIn('What was there stays', out)
+
+    def test_without_the_codes_the_songs_are_there(self):
+        code, _, _ = self.run_it('--only', 'song-covers', busy=('rid:',))
+        self.assertEqual((0, 12), (code, len(self.songs('song-covers', 'song-q11'))))
 
     def test_nothing_the_first_time(self):
         self.assertEqual(1, self.run_it(fail='e')[0])

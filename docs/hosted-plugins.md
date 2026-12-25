@@ -54,7 +54,8 @@ within four.
 4. [Publish](../.github/workflows/publish.yml) checks every file with [hosted.py](../tools/hosted.py) and puts them on the site,
    beside the list. One missing or broken playlist stops it: the site stays as it was.
 
-The first time, start Data by hand (*Actions → Data → Run workflow*): until it has run, Publish stops and says so.
+The first time, start Data by hand (*Actions → Data → Run workflow*): Publish stops, and says so, until every plugin has its files. When a
+source is busy Data keeps what the others gave: run it again for the rest.
 
 ## By hand
 
