@@ -97,6 +97,7 @@ def main(argv, root=ROOT):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--data', required=True, help='what the generators made: a folder per plugin')
     ap.add_argument('--out', required=True, help='the site')
+    ap.add_argument('--made', action='store_true', help='only the plugins that have files: for the Data workflow, which keeps what one source gave when another is down')
     args = ap.parse_args(argv[1:])
     manifests, bad = build_index.load(os.path.join(root, 'plugins'))
     ready = []
@@ -107,6 +108,9 @@ def main(argv, root=ROOT):
         name = base[len(PREFIX):] if base.startswith(PREFIX) else ''
         if not name.replace('-', '').isalnum():
             bad.append('%s: a plugin hosted here has an address like %s<name>' % (m['id'], PREFIX))
+            continue
+        if args.made and not os.path.exists(os.path.join(args.data, name, 'playlists.json')):
+            print('::warning::%s: no playlist yet. It is not published before it has some: run Data again.' % m['id'])
             continue
         files = Files(os.path.join(args.data, name), m)
         bad += ['%s: %s' % (m['id'], p) for p in files.check(m)]

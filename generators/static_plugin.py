@@ -76,10 +76,11 @@ class Source:
                 if e.code not in (408, 425, 429) and e.code < 500:
                     break
                 asked_for = e.headers.get('Retry-After', '') if e.headers else ''
-                wait = min(int(asked_for), 300) if asked_for.isdigit() else wait * 3
+                # Longer each time, whatever it asks for: a source that is busy says "in a second" over and over.
+                wait = min(max(int(asked_for) if asked_for.isdigit() else 0, wait * 3), 300)
             except (urllib.error.URLError, OSError, ValueError) as e:
                 why = '%s: %s' % (type(e).__name__, e)
-                wait *= 3
+                wait = min(wait * 3, 300)
         raise SourceError(why)
 
 

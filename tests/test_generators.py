@@ -141,6 +141,11 @@ class Sources(unittest.TestCase):
     def test_tries_again_as_long_as_the_source_asks(self):
         self.assertEqual(({'a': 1}, [1, 40, 120]), self.ask(self.http(429, {'Retry-After': '40'}), self.http(503), b'{"a": 1}'))
 
+    def test_a_busy_source_is_given_longer_each_time(self):
+        busy = [self.http(503, {'Retry-After': '1'})] * 4
+        self.assertEqual([1, 15, 45, 135], self.ask(*busy)[1])
+        self.assertEqual(300, self.ask(*busy, self.http(503), b'{}', tries=6)[1][-1], 'and no more than five minutes')
+
     def test_an_answer_that_drips_is_given_up(self):
         clock = iter(range(0, 10_000, 30))
         s = static_plugin.Source(timeout=70, tries=1, opener=lambda req, timeout: io.BytesIO(b' ' * 10_000_000), sleep=lambda n: None, clock=lambda: next(clock))
@@ -388,6 +393,11 @@ class Songs(unittest.TestCase):
         path = os.path.join(self.dir, 'songs-by-year', 'playlist', 'decade-1980s.json')
         with open(path, encoding='utf-8') as f:
             good = f.read()
+        # One that has no files yet stops the site, and not what Data keeps of the others.
+        new = only_these(self, [*ws.PLUGINS, 'soundtracks'])
+        self.assertEqual(1, quiet(hosted.main, ['x', '--data', self.dir, '--out', site], new)[0])
+        code, out = quiet(hosted.main, ['x', '--data', self.dir, '--out', site, '--made'], new)
+        self.assertEqual((0, True), (code, 'org.trackhop.soundtracks: no playlist yet' in out))
         for why, bad in (('empty', json.dumps(dict(json.loads(good), tracks=[]))), ('cut', good[:200]), ('gone', None)):
             with self.subTest(why):
                 os.remove(path)
