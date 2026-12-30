@@ -272,6 +272,33 @@ class Lists(unittest.TestCase):
                 json.dump(kept, f)
             self.assertEqual((0, all_codes), (self.run_it('--only', 'song-contests')[0], codes()))
 
+    def test_unfinished_contests_go_on_however_many_weeks_it_takes(self):
+        week, runs = NOW, 0
+        while not os.path.exists(os.path.join(self.dir, 'song-contests', 'playlists.json')):
+            runs += 1
+            self.assertLess(runs, 60, 'it never ends')
+            self.run_it('--only', 'song-contests', now=week, last=3)
+            week += datetime.timedelta(days=7)
+        self.assertGreater(runs, 1)
+        self.assertTrue([a for a in self.run_it('--only', 'song-contests', now=week + datetime.timedelta(days=7))[2].asked_for if 'rid:' not in a], 'once whole, the next week asks again')
+
+    def test_a_cover_without_its_codes_is_asked_for_at_the_next_run(self):
+        self.run_it('--only', 'song-covers', busy=('rid:',))
+        def codes():
+            return [t['isrc'] for p in self.offered('song-covers') for t in self.read('song-covers', 'playlist', p + '.json')['tracks'] if 'isrc' in t]
+        few = len(codes())
+        for days in (7, 14):
+            self.run_it('--only', 'song-covers', now=NOW + datetime.timedelta(days=days))
+            if days == 7:
+                self.assertGreater(len(codes()), few)
+        self.assertFalse([k for k in self.read('song-covers', 'kept.json') if k.startswith('again-')])
+
+    def test_a_code_the_source_says_is_not_replaced_by_a_kept_one(self):
+        kept = ml.Kept(static_plugin.Folder(os.path.join(self.dir, 'x')), NOW.date())
+        kept.put('codes', {'a': 'GBAAA0000002', 'b': 'GBAAA0000003'})
+        tracks, whole = ml.MusicBrainz(Recorded()).with_codes([{'id': 'a', 'isrc': 'GBAAA0000001'}, {'id': 'b'}], kept)
+        self.assertEqual((['GBAAA0000001', 'GBAAA0000003'], True), ([t['isrc'] for t in tracks], whole))
+
     def test_the_covers_are_written_a_few_at_a_time(self):
         self.addCleanup(setattr, ml, 'AT_ONCE', ml.AT_ONCE)
         ml.AT_ONCE = 1

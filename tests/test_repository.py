@@ -90,6 +90,7 @@ class Workflows(unittest.TestCase):
                            env={'PATH': os.environ['PATH'], 'RUNNER_TEMP': run, **env})
         return r.returncode, r.stdout + r.stderr
 
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl not installed')
     def test_the_key_check(self):
         text = re.sub(r'(?m)^\s*#.*$', '', read(os.path.join(ROOT, '.github', 'workflows', 'key.yml')))
         self.assertRegex(text, r'(?m)^on:\n  workflow_dispatch:\npermissions: \{\}$', 'by hand only')
@@ -102,14 +103,14 @@ class Workflows(unittest.TestCase):
                 der = subprocess.run(['openssl', 'pkey', '-pubout', '-outform', 'DER'], input=pem.encode(), capture_output=True, check=True).stdout
                 return pem, base64.b64encode(der[-32:]).decode()
             (key, public), (other, _) = made('a'), made('b')
-            self.assertEqual((0, ''), self.key_step('The public half', run))
-            with open(os.path.join(run, 'public.txt')) as f:
-                self.assertEqual(32, len(base64.b64decode(f.read())))
-            with open(os.path.join(run, 'public.txt'), 'w') as f:
-                f.write(public + '\n')
+            told = os.path.join(run, 'told.txt')
+            self.assertEqual((0, ''), self.key_step('The public half', run, GITHUB_OUTPUT=told))
+            half = re.fullmatch('half=(.{44})\n', read(told))
+            self.assertEqual(32, len(base64.b64decode(half[1])))
+            self.assertNotIn('checkout', text[text.index('  match:'):], 'no code of the repository where the key is')
             check = 'A signature made with the key'
             for value, code, said in ((key, 0, 'right.'), (key.strip(), 0, 'right.'), (other, 1, 'not the private half'), ('x', 1, 'can read'), ('', 1, 'is missing')):
-                got, words = self.key_step(check, run, REGISTRY_SIGNING_KEY=value)
+                got, words = self.key_step(check, run, REGISTRY_SIGNING_KEY=value, PUBLIC_HALF=public)
                 self.assertEqual(code, got, words)
                 self.assertIn(said, words)
                 self.assertEqual(1, words.count('\n'), 'one line of ours and nothing of openssl: ' + words)

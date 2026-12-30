@@ -370,6 +370,12 @@ def make(folder, wikidata, lists, accept_losses):
 PLUGINS = {'songs-by-year': by_year, 'songs-by-genre': by_genre, 'songs-by-country': by_country, 'on-this-day': by_day}
 
 
+def last_made(folder):
+    """When a plugin last got new playlists, '' for never. The folder is not trusted: only a text is a time."""
+    updated = Folder(folder).updated
+    return updated if isinstance(updated, str) else ''
+
+
 def main(argv, wikidata=None, now=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='folder with a folder per plugin; the last good files are read from it')
@@ -381,7 +387,8 @@ def main(argv, wikidata=None, now=None):
     wikidata = wikidata or Wikidata()
     wikidata.source.give(args.minutes)
     bad = 0
-    for plugin, lists_of in PLUGINS.items():
+    # The one that has been waiting for longest first: when the time is not enough for all, it is not always the same that go without.
+    for plugin, lists_of in sorted(PLUGINS.items(), key=lambda p: last_made(os.path.join(args.out, p[0]))):
         if args.only not in (None, plugin):
             continue
         folder = Folder(os.path.join(args.out, plugin))
