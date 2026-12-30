@@ -24,14 +24,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - part: wikidata
-            folders: songs-by-year songs-by-genre songs-by-country on-this-day
           - part: song-contests
             folders: song-contests
-          - part: soundtracks
-            folders: soundtracks
-          - part: song-covers
-            folders: song-covers
     permissions:
       contents: write # data-part.yml gives it to the job that pushes the branch "data", and to no other
     uses: ./.github/workflows/data-part.yml
