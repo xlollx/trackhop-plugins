@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   part:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/data-try'
     strategy:
       fail-fast: false
       # One at a time: the sources are asked one question after the other, and each part starts from what the last one kept.
@@ -40,22 +40,3 @@ jobs:
       folders: ${{ matrix.folders }}
       losses: ${{ inputs.losses == true }}
 
-  # Only where there is a site already: the first publication is somebody's choice, not this workflow's.
-  publish:
-    needs: part
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: write # starts Publish
-    steps:
-      - name: Publish what there is
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '(.private | not) and .has_pages')" = true ]; then
-            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/dispatches" -f ref=main
-          else
-            echo "The files are in the branch data. The repository is private or Pages is off: Publish was not started." >> "$GITHUB_STEP_SUMMARY"
-          fi
