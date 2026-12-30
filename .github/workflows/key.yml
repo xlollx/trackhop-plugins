@@ -1,0 +1,51 @@
+# Is the signing key in its place? By hand, from main, after the key or its environment changes. It signs a fixed text,
+# checks that with the public half of publish.yml, and says yes or no: nothing is published, no signature is shown or kept.
+name: Key
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  # A secret of the whole repository could be read from any branch: the key must not be one.
+  outside:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Outside its environment there is no key
+        env:
+          REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+        run: |
+          [ -z "$REGISTRY_SIGNING_KEY" ] || { echo "::error::REGISTRY_SIGNING_KEY can be read outside the environment signing: delete the repository's secret"; exit 1; }
+          echo "Outside the environment signing there is no key: right."
+
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    # GitHub stops the job here, before any step, on a branch the environment does not allow.
+    environment: signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The public half Trackhop knows
+        run: |
+          grep -oP '^ +REGISTRY_PUBLIC_KEY: \K[A-Za-z0-9+/=]{44}$' .github/workflows/publish.yml > "$RUNNER_TEMP/public.txt"
+      - name: A signature made with the key, checked with that public half
+        env:
+          REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          trap 'rm -f key.pem sig.bin' EXIT
+          [ -n "$REGISTRY_SIGNING_KEY" ] || { echo "::error::The secret REGISTRY_SIGNING_KEY is missing in the environment signing"; exit 1; }
+          printf '%s\n' "$REGISTRY_SIGNING_KEY" > key.pem
+          printf 'Trackhop, a check of the key: not a list.' > text
+          # openssl's own words are left out: only ours are shown.
+          openssl pkeyutl -sign -inkey key.pem -rawin -in text -out sig.bin 2> /dev/null || { echo "::error::REGISTRY_SIGNING_KEY is not a key openssl can read (a whole PEM text, with its first and last lines)"; exit 1; }
+          # An Ed25519 public key in DER: twelve fixed bytes, then the 32 of the line.
+          { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; base64 -d public.txt; } > public.der
+          openssl pkeyutl -verify -pubin -keyform DER -inkey public.der -rawin -in text -sigfile sig.bin > /dev/null 2>&1 || { echo "::error::REGISTRY_SIGNING_KEY is not the private half of the key in publish.yml"; exit 1; }
+          echo "The key in the environment signing is the one of publish.yml: right."
