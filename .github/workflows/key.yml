@@ -18,22 +18,35 @@ jobs:
           [ -z "$REGISTRY_SIGNING_KEY" ] || { echo "::error::REGISTRY_SIGNING_KEY can be read outside the environment signing: delete the repository's secret"; exit 1; }
           echo "Outside the environment signing there is no key: right."
 
-  match:
+  # The public half Trackhop knows, read where there is no key.
+  public:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
-    # GitHub stops the job here, before any step, on a branch the environment does not allow.
-    environment: signing
+    outputs:
+      half: ${{ steps.half.outputs.half }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The public half Trackhop knows
+        id: half
         run: |
-          grep -oP '^ +REGISTRY_PUBLIC_KEY: \K[A-Za-z0-9+/=]{44}$' .github/workflows/publish.yml > "$RUNNER_TEMP/public.txt"
+          half=$(grep -oP '^ +REGISTRY_PUBLIC_KEY: \K[A-Za-z0-9+/=]{44}$' .github/workflows/publish.yml)
+          echo "half=$half" >> "$GITHUB_OUTPUT"
+
+  match:
+    needs: public
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    # GitHub stops the job here, before any step, on a branch the environment does not allow.
+    environment: signing
+    steps:
       - name: A signature made with the key, checked with that public half
         env:
+          PUBLIC_HALF: ${{ needs.public.outputs.half }}
           REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
         run: |
           set -euo pipefail
@@ -46,6 +59,6 @@ jobs:
           # openssl's own words are left out: only ours are shown.
           openssl pkeyutl -sign -inkey key.pem -rawin -in text -out sig.bin 2> /dev/null || { echo "::error::REGISTRY_SIGNING_KEY is not a key openssl can read (a whole PEM text, with its first and last lines)"; exit 1; }
           # An Ed25519 public key in DER: twelve fixed bytes, then the 32 of the line.
-          { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; base64 -d public.txt; } > public.der
+          { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf %s "$PUBLIC_HALF" | base64 -d; } > public.der
           openssl pkeyutl -verify -pubin -keyform DER -inkey public.der -rawin -in text -sigfile sig.bin > /dev/null 2>&1 || { echo "::error::REGISTRY_SIGNING_KEY is not the private half of the key in publish.yml"; exit 1; }
           echo "The key in the environment signing is the one of publish.yml: right."

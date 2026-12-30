@@ -384,6 +384,9 @@ class Songs(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn(b'2026-12-29', self.read_all('songs-by-year')['playlists.json'])
         self.assertIn(b'2026-12-22', self.read_all('songs-by-genre')['playlists.json'])
+        # The one that has waited for longest comes first, so that a time too short for all is not always short for the same.
+        out = self.run_it(now=NOW + datetime.timedelta(days=14))[1]
+        self.assertEqual('songs-by-genre', re.findall(r'(?m)^([a-z-]+): \d+ playlists made', out)[0])
 
     def test_source_down_the_first_time_nothing_is_offered(self):
         code, _, _ = self.run_it(fail='wdt:')

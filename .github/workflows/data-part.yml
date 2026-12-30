@@ -73,7 +73,9 @@ jobs:
         id: made
         env:
           FOLDERS: ${{ inputs.folders }}
+          KEY: data-${{ inputs.part }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
           mkdir made
           for n in $FOLDERS; do
             if [ -d "data/$n" ]; then cp -R --no-dereference "data/$n" "made/$n"; echo "made=true" >> "$GITHUB_OUTPUT"; fi
@@ -84,7 +86,7 @@ jobs:
         if: steps.made.outputs.made == 'true'
         with:
           path: made
-          key: data-${{ inputs.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.made.outputs.key }}
 
   # Can write here, and runs no code of the repository.
   keep:
@@ -98,7 +100,8 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: made
-          key: data-${{ inputs.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # As the job "make" named it: when only this job is run again, that is the name of the attempt before.
+          key: ${{ needs.make.outputs.key }}
           fail-on-cache-miss: true
       - name: Put them in the branch
         env:
