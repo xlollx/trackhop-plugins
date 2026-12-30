@@ -228,6 +228,25 @@ class Lists(unittest.TestCase):
         again = answers(self.run_it('--only', 'song-contests', now=NOW + datetime.timedelta(days=7))[2])
         self.assertEqual(whole, len(again), 'a week later all of it, for what changed')
 
+    def test_the_contests_wait_for_a_busy_source_as_long_as_they_have_time(self):
+        for times, minutes, rests in ((2, 40, [120, 300]), (9, 40, [120, 300, 600]), (9, 6, [120])):
+            with self.subTest(times=times, minutes=minutes):
+                shutil.rmtree(os.path.join(self.dir, 'song-contests'), ignore_errors=True)
+                source, slept = Recorded(), []
+                plain_answer, source.clock = source.answer, lambda: sum(slept)
+                source.sleep = slept.append
+                left = [times]
+
+                def answer(url):
+                    if mbid(1001) in url and left[0]:
+                        left[0] -= 1
+                        raise static_plugin.SourceError('HTTP 503')
+                    return plain_answer(url)
+                source.answer = answer
+                with redirect_stdout(io.StringIO()):
+                    code = ml.main(['x', '--out', self.dir, '--only', 'song-contests', '--minutes', str(minutes)], ml.MusicBrainz(source), ws.Wikidata(source), NOW)
+                self.assertEqual((int(times == 9), rests), (code, slept))
+
     def test_the_covers_are_written_a_few_at_a_time(self):
         self.addCleanup(setattr, ml, 'AT_ONCE', ml.AT_ONCE)
         ml.AT_ONCE = 1

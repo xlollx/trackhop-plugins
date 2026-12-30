@@ -82,6 +82,19 @@ class MusicBrainz:
         self.failed = 0
         return got
 
+    def insist(self, ask):
+        """What [ask] gives, for lists made of all their answers or not at all: a source too busy for one is left alone for some minutes and asked again."""
+        for rest in (120, 300, 600, None):
+            try:
+                return ask()
+            except (NotThere, TimeUp):
+                raise
+            except SourceError as e:
+                if rest is None or not self.source.has(rest):
+                    raise
+                print('%s: asked again in %d minutes' % (e, rest // 60))
+                self.source.sleep(rest)
+
     def series(self, sid, what):
         """[(number, what is in it)] of a series: `recording`, `release-group` or `series`."""
         answer = self.get('series/' + sid, inc=what + '-rels' + (' artist-credits' if what == 'recording' else ''))
@@ -183,13 +196,16 @@ def contests(mb, wikidata, folder, today):
     """Eurovision by year and by country, the yearly albums of Sanremo and Melodifestivalen, and the winners of each."""
     kept = Kept(folder, today)
 
+    def ask(key, what):
+        return kept.ask(key, lambda: mb.insist(what))
+
     def songs(sid):
         """[[number, song]] of a series."""
-        return kept.ask(sid, lambda: [[n, t] for n, r in mb.series(sid, 'recording') for t in [track(r)] if t])
+        return ask(sid, lambda: [[n, t] for n, r in mb.series(sid, 'recording') for t in [track(r)] if t])
 
     def named(sid, what, name):
         """[[id, name]] of what is in a series of series or of albums."""
-        return kept.ask(sid, lambda: [[s['id'], s[name]] for _, s in mb.series(sid, what)])
+        return ask(sid, lambda: [[s['id'], s[name]] for _, s in mb.series(sid, what)])
 
     winners = {k: sorted(songs(sid), key=lambda e: e[0], reverse=True) for k, sid in WINNERS.items()}
     won = {(n, plain(t['title'])) for n, t in winners['eurovision']}
@@ -219,7 +235,7 @@ def contests(mb, wikidata, folder, today):
             if year and int(year[1]) >= first:
                 albums.setdefault(year[1], []).append(gid)
         for y in sorted(albums, reverse=True):
-            lists.append(('%s-%s' % (k, y), '%s %s' % (name, y), 'The songs of %s of %s, from its albums. %s' % (name, y, FROM), [t for g in sorted(albums[y]) for t in kept.ask(g, lambda g=g: mb.album(g))]))
+            lists.append(('%s-%s' % (k, y), '%s %s' % (name, y), 'The songs of %s of %s, from its albums. %s' % (name, y, FROM), [t for g in sorted(albums[y]) for t in ask(g, lambda g=g: mb.album(g))]))
     coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
     lists = [(pid, name, about, once([next(coded) for _ in tracks])) for pid, name, about, tracks in lists]
     return [pid for pid, *_ in lists], ((pid, name, about, tracks, 5) for pid, name, about, tracks in lists)
