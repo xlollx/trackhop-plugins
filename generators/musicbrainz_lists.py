@@ -116,12 +116,21 @@ class MusicBrainz:
     def recordings(self, ids):
         return self.get('recording', query='rid:(%s)' % ' OR '.join(ids), limit=100)['recordings']
 
-    def with_codes(self, tracks):
-        """The same tracks, with their ISRC where MusicBrainz has one and says it."""
-        ids, codes = sorted({t['id'] for t in tracks if 'isrc' not in t}), {}
-        for i in range(0, len(ids), 100):
-            for r in self.one(self.recordings, ids[i:i + 100]) or []:
-                codes[r['id']] = isrc(r)
+    def with_codes(self, tracks, kept):
+        """
+        The same tracks, with their ISRC where MusicBrainz has one and says it. A song is good without: when the source is
+        too busy, or the time is up, the lists are made with the codes there are, and the next run asks for the others.
+        """
+        codes = kept.codes()
+        ids = sorted({t['id'] for t in tracks if 'isrc' not in t and t['id'] not in codes})
+        try:
+            for i in range(0, len(ids), 100):
+                got = {r['id']: isrc(r) for r in self.one(self.recordings, ids[i:i + 100]) or []}
+                if any(got.values()):
+                    codes.update({k: v for k, v in got.items() if v})
+                    kept.put('codes', codes)
+        except SourceError as e:
+            print('::warning::some songs without their ISRC: %s' % e)
         return [dict(t, isrc=codes[t['id']]) if codes.get(t['id']) else t for t in tracks]
 
 
@@ -187,6 +196,11 @@ class Kept:
             self.put(key, ask())
         return self.all[key][1]
 
+    def codes(self):
+        """The ISRC of the songs asked for so far, by the id of the recording."""
+        codes = self.all['codes'][1] if 'codes' in self.all else None
+        return {k: v for k, v in codes.items() if isinstance(v, str) and ISRC.match(v)} if isinstance(codes, dict) else {}
+
     def due(self, pid, folder):
         """Whether it is this playlist's week: one in WEEKS, always when there is none and nobody knows yet that there cannot be."""
         return pid not in folder.playlists and pid not in self.all or zlib.crc32(pid.encode()) % WEEKS == self.today.toordinal() // 7 % WEEKS
@@ -236,7 +250,7 @@ def contests(mb, wikidata, folder, today):
                 albums.setdefault(year[1], []).append(gid)
         for y in sorted(albums, reverse=True):
             lists.append(('%s-%s' % (k, y), '%s %s' % (name, y), 'The songs of %s of %s, from its albums. %s' % (name, y, FROM), [t for g in sorted(albums[y]) for t in ask(g, lambda g=g: mb.album(g))]))
-    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
+    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks], kept))
     lists = [(pid, name, about, once([next(coded) for _ in tracks])) for pid, name, about, tracks in lists]
     return [pid for pid, *_ in lists], ((pid, name, about, tracks, 5) for pid, name, about, tracks in lists)
 
@@ -335,7 +349,7 @@ def covers_of(songs, works, known, mb, wikidata, kept):
             lists.append(('song-' + s.lower(), known[s], tracks))
         else:
             kept.put('song-' + s.lower(), None)
-    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
+    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks], kept))
     for pid, t, tracks in lists:
         yield (pid, '%s and its covers' % t['title'], '%s by %s, then by %d others, the best known first. From MusicBrainz and Wikidata (public domain).'
                % (t['title'], ', '.join(t['artists']), len(tracks) - 1), [next(coded) for _ in tracks], VERSIONS[0])

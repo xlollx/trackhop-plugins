@@ -247,6 +247,31 @@ class Lists(unittest.TestCase):
                     code = ml.main(['x', '--out', self.dir, '--only', 'song-contests', '--minutes', str(minutes)], ml.MusicBrainz(source), ws.Wikidata(source), NOW)
                 self.assertEqual((int(times == 9), rests), (code, slept))
 
+    def test_without_their_codes_the_contests_are_made_all_the_same(self):
+        """The codes are asked for last: a source too busy for them, or no time left, leaves them for the next run, not the playlists."""
+        whole = self.run_it('--only', 'song-contests')[2]
+        offered = self.offered('song-contests')
+        def codes():
+            return sum('isrc' in t for t in self.read('song-contests', 'playlist', 'eurovision-winners.json')['tracks'])
+        all_codes, first = codes(), next(i for i, a in enumerate(whole.asked_for) if 'rid:' in a)
+        self.assertGreater(all_codes, 0)
+        for how in ({'busy': ('rid:',)}, {'last': first}):
+            with self.subTest(how):
+                shutil.rmtree(os.path.join(self.dir, 'song-contests'))
+                code, out, _ = self.run_it('--only', 'song-contests', **how)
+                self.assertEqual((0, offered, 0), (code, self.offered('song-contests'), codes()), out)
+                self.assertRegex(out, 'without their ISRC|left for the next run')
+                again = self.run_it('--only', 'song-contests')[2].asked_for
+                self.assertEqual(all_codes, codes())
+                self.assertTrue(again and all('rid:' in a for a in again), 'only what was missing')
+        with open(os.path.join(self.dir, 'song-contests', 'kept.json')) as f:
+            kept = json.load(f)
+        for strange in (5, [], {'x': 5, 'y': 'not a code'}):
+            kept['codes'][1] = strange
+            with open(os.path.join(self.dir, 'song-contests', 'kept.json'), 'w') as f:
+                json.dump(kept, f)
+            self.assertEqual((0, all_codes), (self.run_it('--only', 'song-contests')[0], codes()))
+
     def test_the_covers_are_written_a_few_at_a_time(self):
         self.addCleanup(setattr, ml, 'AT_ONCE', ml.AT_ONCE)
         ml.AT_ONCE = 1
