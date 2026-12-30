@@ -90,6 +90,19 @@ class Workflows(unittest.TestCase):
                            env={'PATH': os.environ['PATH'], 'RUNNER_TEMP': run, **env})
         return r.returncode, r.stdout + r.stderr
 
+    def test_what_a_job_reads_of_another_is_given_by_that_job(self):
+        """GitHub says nothing of an output that is not there: it is an empty text, found out only in the run."""
+        read_some = 0
+        for path in glob.glob(os.path.join(ROOT, '.github', 'workflows', '*.yml')):
+            jobs = read(path).split('\njobs:\n')[1]
+            jobs = {m[1]: m[2] for m in re.finditer(r'(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:\n|\Z)', jobs)}
+            for job, output in re.findall(r'needs\.([a-z-]+)\.outputs\.([a-z_-]+)', read(path)):
+                with self.subTest(os.path.basename(path), job=job, output=output):
+                    given = re.search(r'(?m)^    outputs:\n((?:      .*\n)+)', jobs[job])
+                    self.assertRegex(given[1] if given else '', r'(?m)^      %s: ' % output)
+                    read_some += 1
+        self.assertGreater(read_some, 3)
+
     @unittest.skipUnless(shutil.which('openssl'), 'openssl not installed')
     def test_the_key_check(self):
         text = re.sub(r'(?m)^\s*#.*$', '', read(os.path.join(ROOT, '.github', 'workflows', 'key.yml')))
