@@ -146,6 +146,23 @@ class Sources(unittest.TestCase):
         self.assertEqual([1, 15, 45, 135], self.ask(*busy)[1])
         self.assertEqual(300, self.ask(*busy, self.http(503), b'{}', tries=6)[1][-1], 'and no more than five minutes')
 
+    def test_the_runs_own_time_ends_a_wait_before_it_begins(self):
+        now, asked = [0], []
+
+        def opener(req, timeout):
+            asked.append(now[0])
+            raise self.http(503)
+
+        s = static_plugin.Source(pause=1, tries=9, wait=5, most=60, opener=opener, sleep=lambda n: now.__setitem__(0, now[0] + n), clock=lambda: now[0])
+        s.give(3)
+        with self.assertRaisesRegex(static_plugin.TimeUp, 'the time is up .HTTP 503.'):
+            s.json('https://source.example.org/x')
+        self.assertEqual([1, 16, 61, 121], asked, 'a minute at most between two; the next would be past the three minutes')
+        now[0] = 180
+        with self.assertRaises(static_plugin.TimeUp):
+            s.json('https://source.example.org/x')
+        self.assertEqual(4, len(asked))
+
     def test_an_answer_that_drips_is_given_up(self):
         clock = iter(range(0, 10_000, 30))
         s = static_plugin.Source(timeout=70, tries=1, opener=lambda req, timeout: io.BytesIO(b' ' * 10_000_000), sleep=lambda n: None, clock=lambda: next(clock))

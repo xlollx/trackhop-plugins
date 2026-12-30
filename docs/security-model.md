@@ -54,7 +54,7 @@ fields of the same item, and a list goes by the number of Wikipedia pages, which
 - The deploy to Pages needs no key. Somebody who could publish other files there without the key would get them refused by every
   Trackhop: the lists by their signature. They could serve an old signed list again (refused by those who have a newer one,
   and good for adding plugins for 10 days only) or nothing at all.
-- The `keep` job of [data.yml](../.github/workflows/data.yml) has a token that can write to this repository, for the branch `data`. It runs no
+- The `keep` job of [data-part.yml](../.github/workflows/data-part.yml) has a token that can write to this repository, for the branch `data`. It runs no
   code of the repository, and the protection of `main` holds for it too.
 - **The branch `data` is protected by nothing**, so nothing in it is trusted: not the ids, which must be plain file names, and no
   link is followed ([hosted.py](../tools/hosted.py), [static_plugin.py](../generators/static_plugin.py)). Somebody who can write that branch

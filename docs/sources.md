@@ -24,7 +24,7 @@ a generator uses anything new from a source.
   generator never asks for them (no `genres`, `tags`, `ratings` or `annotation` in a request).
 - Limits: [one request a second](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting) on average, with a user agent that says who
   asks. One after the other, 1.1 seconds apart at least, and again when it answers "busy". The first run asks about 1100 times; then
-  an album or a song that has its playlist is asked for again every four weeks: about 400 a week.
+  an album or a song is asked for again every four weeks: about 400 a week.
 - Used: series (the entries and the winners of song contests, their yearly albums), the first official edition of soundtrack albums, the
   recordings of a work.
 

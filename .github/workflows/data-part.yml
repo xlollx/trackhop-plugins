@@ -1,0 +1,144 @@
+# One part of the Data workflow: some of the plugins hosted here, made and kept.
+name: Data, one part
+on:
+  workflow_call:
+    inputs:
+      part:
+        description: The generator's part
+        type: string
+        required: true
+      folders:
+        description: The plugins' folders it makes, with a space between
+        type: string
+        required: true
+      losses:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  # Talks to the sources, and can write nothing here.
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      generator: ${{ steps.generator.outcome }}
+      made: ${{ steps.made.outputs.made }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: pip install --require-hashes -r tools/requirements.txt
+      - name: Are there files from last time?
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Only a clear "no" is a no: starting from nothing by mistake would lose the last good files.
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/data" --silent 2> error.txt; then
+            echo "there=true" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' error.txt; then
+            echo "there=false" >> "$GITHUB_OUTPUT"
+          else
+            cat error.txt
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.last.outputs.there == 'true'
+        with:
+          ref: data
+          path: data
+          persist-credentials: false
+      - name: Generator
+        id: generator
+        # Red at the end ("source"), after what is new and good has been kept.
+        continue-on-error: true
+        env:
+          PART: ${{ inputs.part }}
+          LOSSES: ${{ inputs.losses }}
+        # The generator stops by itself, long before this job would be stopped: what it made is then kept.
+        run: |
+          if [ "$LOSSES" = true ]; then set -- --accept-losses; else set --; fi
+          if [ "$PART" = wikidata ]; then
+            python -I -u generators/wikidata_songs.py --out data --minutes 40 "$@"
+          else
+            python -I -u generators/musicbrainz_lists.py --out data --only "$PART" --minutes 40 "$@"
+          fi
+      - name: This part's files, checked
+        id: made
+        env:
+          FOLDERS: ${{ inputs.folders }}
+        run: |
+          mkdir made
+          for n in $FOLDERS; do
+            if [ -d "data/$n" ]; then cp -R --no-dereference "data/$n" "made/$n"; echo "made=true" >> "$GITHUB_OUTPUT"; fi
+          done
+          python -I tools/hosted.py --data made --out site --made
+      # To the next job by the cache, not as an artifact: a private repository has little room for those.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.made.outputs.made == 'true'
+        with:
+          path: made
+          key: data-${{ inputs.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Can write here, and runs no code of the repository.
+  keep:
+    needs: make
+    if: needs.make.outputs.made == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # pushes the branch "data"
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: made
+          key: data-${{ inputs.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Put them in the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FOLDERS: ${{ inputs.folders }}
+        # One commit, replaced each time, so that the repository does not grow. The other parts' folders stay as they are.
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git init -q -b data data
+          cd data
+          # 2: no such branch yet. Anything else that is not 0 is no answer, and nothing is replaced.
+          code=0
+          git ls-remote --exit-code "$remote" refs/heads/data > ../there.txt || code=$?
+          old=
+          case "$code" in
+            0) old=$(cut -f1 ../there.txt); git fetch -q --depth 1 "$remote" "$old"; git read-tree -m -u "$old" ;;
+            2) ;;
+            *) exit 1 ;;
+          esac
+          for n in $FOLDERS; do
+            [ -d "../made/$n" ] || continue
+            rm -rf "./$n"
+            cp -R --no-dereference "../made/$n" "./$n"
+          done
+          git add -A
+          if [ -n "$old" ] && git diff --cached --quiet "$old"; then echo "Nothing new."; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Playlists made by the Data workflow"
+          git push -q --force-with-lease="refs/heads/data:$old" "$remote" data:refs/heads/data
+
+  source:
+    needs: [make, keep]
+    if: ${{ !cancelled() && needs.make.outputs.generator == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Say that a source gave nothing new
+        run: |
+          echo "::error::A source gave nothing new for a plugin: its last good playlists stay. See the step Generator."
+          exit 1

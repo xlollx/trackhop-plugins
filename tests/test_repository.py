@@ -61,13 +61,23 @@ class Workflows(unittest.TestCase):
                 jobs = re.split(r'(?m)^jobs:$', text)[1]
                 for job in re.split(r'(?m)^(?=  [a-z][\w-]*:$)', jobs)[1:]:
                     self.assertRegex(job, r'(?m)^    permissions:', job.split(':')[0].strip() + ' has no permissions of its own')
-                    self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', job.split(':')[0].strip() + ' has no timeout')
+                    # A job that is a whole workflow of ours cannot have one: the jobs in there do.
+                    if not re.search(r'(?m)^    uses: \./', job):
+                        self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', job.split(':')[0].strip() + ' has no timeout')
                 self.assertEqual(text.count('uses: actions/checkout@'), text.count('persist-credentials: false'))
                 for uses in re.findall(r'uses: (.+)', text):
+                    if uses.startswith('./'):
+                        self.assertTrue(os.path.exists(os.path.join(ROOT, uses)), uses)
+                        continue
                     self.assertRegex(uses, r'^(actions|github)/[\w/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$')
                 # Outside text goes through env, never into a script.
                 for script in re.findall(r'(?m)^( +)(?:- )?run: \|\n((?:\1  .*\n|\n)+)', text) + [('', s) for s in re.findall(r'run: ([^|\n].*)', text)]:
                     self.assertNotIn('${{', script[1])
+
+    def test_data_makes_every_plugin_hosted_here(self):
+        manifests = [json.loads(read(p)) for p in glob.glob(os.path.join(ROOT, 'plugins', '*.json')) if not p.endswith('off.json')]
+        ours = {m['web']['base'][len(hosted.PREFIX):] for m in manifests if m['web'].get('base', '').startswith(hosted.PREFIX)}
+        self.assertEqual(sorted(ours), sorted(' '.join(re.findall(r'(?m)^ +folders: ([a-z][a-z -]+)$', read(os.path.join(ROOT, '.github', 'workflows', 'data.yml')))).split()))
 
     def test_the_key_signs_only_what_its_job_made_from_main(self):
         for path in self.FILES:
@@ -98,6 +108,49 @@ class Workflows(unittest.TestCase):
             self.assertLess(made, steps.index(keyed[0]))
             build = re.search(r'(?ms)^  build:$.*?(?=^  \w+:$)', text).group(0)
             self.assertLess(build.index('tools/hosted.py'), build.index('tools/build_index.py'))
+
+
+class DataBranch(unittest.TestCase):
+    """The step of data-part.yml that puts a part's files in the branch "data", on a repository of this computer."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        subprocess.run(['git', 'init', '-q', '--bare', os.path.join(self.dir, 'me', 'list.git')], check=True)
+        os.makedirs(os.path.join(self.dir, 'bin'))
+        with open(os.path.join(self.dir, 'bin', 'gh'), 'w') as f:
+            f.write('#!/bin/sh\n')
+        os.chmod(f.name, 0o755)
+
+    def keep(self, folders, repository='me/list', **files):
+        here = tempfile.mkdtemp(dir=self.dir)
+        for name, text in files.items():
+            os.makedirs(os.path.join(here, 'made', name.replace('_', '-')))
+            with open(os.path.join(here, 'made', name.replace('_', '-'), 'playlists.json'), 'w') as f:
+                f.write(text)
+        step = next(s for s in re.split(r'(?m)^      - ', read(os.path.join(ROOT, '.github', 'workflows', 'data-part.yml'))) if 'git push' in s)
+        script = re.sub(r'(?m)^ {10}', '', re.search(r'run: \|\n((?: {10}.*\n|\n)+)', step)[1])
+        return subprocess.run(['bash', '-e', '-c', script], cwd=here, capture_output=True, text=True, env=dict(
+            os.environ, PATH=os.path.join(self.dir, 'bin') + ':' + os.environ['PATH'], FOLDERS=folders, GITHUB_SERVER_URL=self.dir, GITHUB_REPOSITORY=repository))
+
+    def there(self):
+        git = ['git', '-C', os.path.join(self.dir, 'me', 'list.git')]
+        names = subprocess.run([*git, 'ls-tree', '-r', '--name-only', 'data'], check=True, capture_output=True, text=True).stdout.split()
+        self.assertEqual('1', subprocess.run([*git, 'rev-list', '--count', 'data'], check=True, capture_output=True, text=True).stdout.strip(), 'one commit')
+        return {n: subprocess.run([*git, 'show', 'data:' + n], check=True, capture_output=True, text=True).stdout for n in names}
+
+    def test_a_part_replaces_its_folders_and_no_other(self):
+        self.assertEqual(0, self.keep('a b', a='1', b='1').returncode)
+        self.assertEqual(0, self.keep('c', c='1').returncode)
+        self.assertEqual({'a/playlists.json': '1', 'b/playlists.json': '1', 'c/playlists.json': '1'}, self.there())
+        # One of its folders was not made this time, and one it has no business with came along.
+        self.assertEqual(0, self.keep('a b', a='2', c='evil').returncode)
+        self.assertEqual({'a/playlists.json': '2', 'b/playlists.json': '1', 'c/playlists.json': '1'}, self.there())
+        again = self.keep('a b', a='2')
+        self.assertEqual((0, 'Nothing new.\n'), (again.returncode, again.stdout))
+
+    def test_no_answer_replaces_nothing(self):
+        self.assertNotEqual(0, self.keep('a', repository='me/nowhere', a='1').returncode)
 
 
 class PullRequests(unittest.TestCase):
