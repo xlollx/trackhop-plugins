@@ -120,7 +120,7 @@ class DataBranch(unittest.TestCase):
         os.makedirs(os.path.join(self.dir, 'bin'))
         with open(os.path.join(self.dir, 'bin', 'gh'), 'w') as f:
             f.write('#!/bin/sh\n')
-        os.chmod(f.name, 0o755)
+        os.chmod(f.name, 0o700)
 
     def keep(self, folders, repository='me/list', **files):
         here = tempfile.mkdtemp(dir=self.dir)
