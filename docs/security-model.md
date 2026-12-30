@@ -41,7 +41,8 @@ fields of the same item, and a list goes by the number of Wikipedia pages, which
 ## Who can sign
 
 - The key is the secret `REGISTRY_SIGNING_KEY`. Only the `sign` job of [publish.yml](../.github/workflows/publish.yml) reads
-  it, in one step that runs `openssl` and nothing else.
+  it, in one step that runs `openssl` and nothing else; and [key.yml](../.github/workflows/key.yml), started by hand, which signs a
+  fixed text to say whether the key is the right one and in its place.
 - **What is signed is made in that job, from `main`**: it takes the commit, puts the manifests of `plugins/` together with
   Python's standard library, and signs the result. It installs nothing, and signs nothing that another job made: not the
   playlists of the plugins hosted here, not a list. The job before it checks the same manifests, and stops it when one is wrong.

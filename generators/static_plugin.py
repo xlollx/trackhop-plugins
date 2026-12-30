@@ -56,6 +56,10 @@ class Source:
         """From now on [minutes] at most: a request, or a wait for a busy source, that would go past them is a TimeUp."""
         self.end = self.clock() + 60 * minutes
 
+    def has(self, seconds):
+        """Whether the run's time is not over in [seconds]."""
+        return self.end is None or self.clock() + seconds < self.end
+
     def _whole(self, r):
         """The answer's bytes. The time limit of a connection starts again at every byte; this one does not."""
         end, raw = self.clock() + 2 * self.timeout, bytearray()

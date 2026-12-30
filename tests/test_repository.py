@@ -2,6 +2,7 @@
 
     python3 -m unittest discover -s tests
 """
+import base64
 import datetime
 import glob
 import json
@@ -70,6 +71,7 @@ class Workflows(unittest.TestCase):
                         self.assertTrue(os.path.exists(os.path.join(ROOT, uses)), uses)
                         continue
                     self.assertRegex(uses, r'^(actions|github)/[\w/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$')
+                self.assertNotRegex(text, r'(?m)^ +(?:- )?(?:run|name): [^|\n"\'][^\n]*: ', 'a colon and a space in a plain line: not YAML')
                 # Outside text goes through env, never into a script.
                 for script in re.findall(r'(?m)^( +)(?:- )?run: \|\n((?:\1  .*\n|\n)+)', text) + [('', s) for s in re.findall(r'run: ([^|\n].*)', text)]:
                     self.assertNotIn('${{', script[1])
@@ -79,10 +81,49 @@ class Workflows(unittest.TestCase):
         ours = {m['web']['base'][len(hosted.PREFIX):] for m in manifests if m['web'].get('base', '').startswith(hosted.PREFIX)}
         self.assertEqual(sorted(ours), sorted(' '.join(re.findall(r'(?m)^ +folders: ([a-z][a-z -]+)$', read(os.path.join(ROOT, '.github', 'workflows', 'data.yml')))).split()))
 
+    def key_step(self, name, run, **env):
+        """(exit code, what it said) of a step of key.yml as the workflow has it."""
+        text = read(os.path.join(ROOT, '.github', 'workflows', 'key.yml'))
+        step = next(s for s in re.split(r'(?m)^      - ', text) if s.startswith('name: ' + name))
+        script = re.search(r'(?m)^        run: (?:\|\n((?:          .*\n|\n)+)|(.+))', step)
+        r = subprocess.run(['bash', '-c', re.sub('(?m)^          ', '', script[1] or script[2])], cwd=ROOT, capture_output=True, text=True,
+                           env={'PATH': os.environ['PATH'], 'RUNNER_TEMP': run, **env})
+        return r.returncode, r.stdout + r.stderr
+
+    def test_the_key_check(self):
+        text = re.sub(r'(?m)^\s*#.*$', '', read(os.path.join(ROOT, '.github', 'workflows', 'key.yml')))
+        self.assertRegex(text, r'(?m)^on:\n  workflow_dispatch:\npermissions: \{\}$', 'by hand only')
+        self.assertEqual({'REGISTRY_SIGNING_KEY'}, set(re.findall(r'secrets\.(\w+)', text)))
+        self.assertNotRegex(text, r'write|upload|cache|python|tools/|ref:')
+        self.assertIn('    environment: signing\n', text[text.index('  match:'):])
+        with tempfile.TemporaryDirectory() as run:
+            def made(name):
+                pem = subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519'], capture_output=True, text=True, check=True).stdout
+                der = subprocess.run(['openssl', 'pkey', '-pubout', '-outform', 'DER'], input=pem.encode(), capture_output=True, check=True).stdout
+                return pem, base64.b64encode(der[-32:]).decode()
+            (key, public), (other, _) = made('a'), made('b')
+            self.assertEqual((0, ''), self.key_step('The public half', run))
+            with open(os.path.join(run, 'public.txt')) as f:
+                self.assertEqual(32, len(base64.b64decode(f.read())))
+            with open(os.path.join(run, 'public.txt'), 'w') as f:
+                f.write(public + '\n')
+            check = 'A signature made with the key'
+            for value, code, said in ((key, 0, 'right.'), (key.strip(), 0, 'right.'), (other, 1, 'not the private half'), ('x', 1, 'can read'), ('', 1, 'is missing')):
+                got, words = self.key_step(check, run, REGISTRY_SIGNING_KEY=value)
+                self.assertEqual(code, got, words)
+                self.assertIn(said, words)
+                self.assertEqual(1, words.count('\n'), 'one line of ours and nothing of openssl: ' + words)
+                self.assertFalse(os.path.exists(os.path.join(run, 'key.pem')))
+            outside = 'Outside its environment'
+            self.assertEqual(0, self.key_step(outside, run, REGISTRY_SIGNING_KEY='')[0])
+            self.assertEqual(1, self.key_step(outside, run, REGISTRY_SIGNING_KEY=key)[0])
+
     def test_the_key_signs_only_what_its_job_made_from_main(self):
         for path in self.FILES:
             text = read(path)
             secrets = set(re.findall(r'secrets\.(\w+)', text))
+            if os.path.basename(path) == 'key.yml':
+                continue  # test_the_key_check
             if os.path.basename(path) != 'publish.yml':
                 self.assertEqual(set(), secrets, path)
                 continue

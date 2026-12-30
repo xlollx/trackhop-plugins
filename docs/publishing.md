@@ -42,4 +42,7 @@ To change it:
    half in `publish.yml`.
 4. Take the old one out of `KEYS`.
 
+After a change, run the [Key](../.github/workflows/key.yml) workflow from `main`: it publishes nothing, and says whether the secret is the
+private half of the key in `publish.yml`, and whether it can be read outside the environment `signing`.
+
 If the private half has leaked there is no time for that order: see [security-model.md](security-model.md#if-the-key-leaks).
