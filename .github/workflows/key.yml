@@ -2,6 +2,8 @@
 # checks that with the public half of publish.yml, and says yes or no: nothing is published, no signature is shown or kept.
 name: Key
 on:
+  push:
+    branches: [prova-chiave]
   workflow_dispatch:
 permissions: {}
 jobs:
