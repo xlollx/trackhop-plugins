@@ -47,6 +47,10 @@ jobs:
         run: python -I tools/validate.py
       - name: List
         run: python -I tools/build_index.py --out dist
+      - name: Notices (docs/notices.md)
+        run: |
+          set -o pipefail
+          python -I tools/build_notices.py --out dist | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Table in the README
         run: python -I tools/plugin_table.py --check
       - name: Plugins added or changed answer the contract

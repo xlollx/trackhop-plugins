@@ -224,14 +224,17 @@ class SignedFixture(unittest.TestCase):
             pub = os.path.join(tmp, 'pub.der')
             with open(pub, 'wb') as f:
                 f.write(bytes.fromhex('302a300506032b6570032100') + raw)
-            for name in ('index.json', 'index-play.json'):
+            text = os.path.join(tmp, 'text')
+            for name, before in (('index.json', b''), ('index-play.json', b''), ('notices.json', b'trackhop-notices-v1\n')):
+                with open(text, 'wb') as f:
+                    f.write(before + open_bytes(os.path.join(self.DIR, name)))
                 sig = os.path.join(tmp, name + '.bin')
                 with open(os.path.join(self.DIR, name + '.sig')) as f:
                     signature = base64.b64decode(f.read())
                 with open(sig, 'wb') as f:
                     f.write(signature)
                 r = subprocess.run(['openssl', 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', pub, '-rawin',
-                                    '-in', os.path.join(self.DIR, name), '-sigfile', sig], capture_output=True)
+                                    '-in', text, '-sigfile', sig], capture_output=True)
                 self.assertEqual(0, r.returncode, name + ': ' + r.stdout.decode() + r.stderr.decode())
         finally:
             shutil.rmtree(tmp)

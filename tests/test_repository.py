@@ -161,6 +161,12 @@ class Workflows(unittest.TestCase):
             self.assertEqual([re.findall(r'hosted/\S*', steps[i]) for i in copied], [['hosted/data']], 'only the plugins\' own folder')
             self.assertLess(max(taken, *copied), made, 'the lists last, over whatever is there')
             self.assertLess(made, steps.index(keyed[0]))
+            notices = next(i for i, s in enumerate(steps) if 'build_notices.py --out dist' in s)
+            self.assertTrue(max(taken, *copied) < notices < steps.index(keyed[0]))
+            # The notices with their own first line, a list never with it: one cannot pass for the other.
+            self.assertIn("{ printf 'trackhop-notices-v1\\n'; cat dist/notices.json; } > \"$RUNNER_TEMP/notices.txt\"", keyed[0])
+            self.assertEqual(['"dist/$f"', '"$RUNNER_TEMP/notices.txt"'], re.findall(r'-sign .*? -in (\S+)', keyed[0]))
+            self.assertIn('for f in index.json index-play.json; do', keyed[0])
             build = re.search(r'(?ms)^  build:$.*?(?=^  \w+:$)', text).group(0)
             self.assertLess(build.index('tools/hosted.py'), build.index('tools/build_index.py'))
 

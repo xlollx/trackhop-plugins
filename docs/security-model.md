@@ -24,9 +24,10 @@ wrong list from a right one. That is the real harm a bad plugin can do, and the 
 | Name, description, notice, home page, a new capability | Applied by itself; a new capability stays off until the user allows it |
 | A plugin taken out, or `off.json` | It stops, for everybody, at the next daily look |
 | `"play": true` on a plugin | It is offered in the store versions |
+| `notices.json` | A [notice](notices.md): a plain sentence shown inside every Trackhop that has the notices on, with or without plugins, and at most a link to trackhop.org |
 
 So a bad merge cannot move people to another server without their yes, read their keys, or run anything. It can stop
-plugins, show misleading text under a plugin's name, and offer a bad one with the look of approval. Undoing it takes
+plugins, show misleading text under a plugin's name or as a notice of Trackhop's, and offer a bad one with the look of approval. Undoing it takes
 a revert, the publishing run, and up to a day until every Trackhop has looked.
 
 **The address itself is trusted.** The list signs a plugin's manifest, not its answers. If a plugin's server or domain changes hands,
@@ -44,7 +45,7 @@ fields of the same item, and a list goes by the number of Wikipedia pages, which
   it, in one step that runs `openssl` and nothing else; and [key.yml](../.github/workflows/key.yml), started by hand, which signs a
   fixed text to say whether the key is the right one and in its place.
 - **What is signed is made in that job, from `main`**: it takes the commit, puts the manifests of `plugins/` together with
-  Python's standard library, and signs the result. It installs nothing, and signs nothing that another job made: not the
+  Python's standard library, does the same with `notices.json`, and signs the results, the notices with a first line of their own. It installs nothing, and signs nothing that another job made: not the
   playlists of the plugins hosted here, not a list. The job before it checks the same manifests, and stops it when one is wrong.
 - **`main` is trusted.** Somebody who can change it gets a signed list without ever seeing the key.
 - **A repository secret can be read by any workflow in any branch of this repository**, so by everybody with write access.

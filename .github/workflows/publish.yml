@@ -1,5 +1,5 @@
-# Publishes the plugin list on GitHub Pages (index.json, index-play.json and their signatures) and the files of
-# the plugins hosted here.
+# Publishes the plugin list on GitHub Pages (index.json, index-play.json and their signatures), the notices Trackhop
+# shows (notices.json, docs/notices.md) and the files of the plugins hosted here.
 # While the repository is private or Pages is off, only the first job runs: nothing is built, signed or red.
 name: Publish
 on:
@@ -61,6 +61,10 @@ jobs:
       # Last, and only to stop here when a manifest is wrong: the lists that get signed are made in the job "sign".
       - name: Every manifest, checked
         run: python -I tools/build_index.py --out lists
+      - name: The notices, checked
+        run: |
+          set -o pipefail
+          python -I tools/build_notices.py | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hosted
@@ -68,7 +72,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The only job that sees the key. It signs only the two lists it makes itself from this commit of main, with
+  # The only job that sees the key. It signs only the two lists and the notices it makes itself from this commit of main, with
   # Python's standard library: nothing is installed here, and nothing from the job before is signed. The key is in the
   # environment of one step, which runs openssl alone.
   sign:
@@ -96,6 +100,8 @@ jobs:
         # "generated" is the time of this run: Trackhop refuses a file older than the one it has, or dated more
         # than a day ahead, and says when it is old.
         run: python3 -I tools/build_index.py --checked --out dist
+      - name: The notices
+        run: python3 -I tools/build_notices.py --out dist
       - name: Sign
         env:
           REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
@@ -116,6 +122,12 @@ jobs:
             base64 -d "dist/$f.sig" > "$RUNNER_TEMP/sig.bin"
             openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/registry-pub.pem" -rawin -in "dist/$f" -sigfile "$RUNNER_TEMP/sig.bin"
           done
+          # The notices are signed as another thing: a line of their own first (SiteNotices.SIGNED_AS in Trackhop), so
+          # that no list can pass for a notice, nor a notice for a list.
+          { printf 'trackhop-notices-v1\n'; cat dist/notices.json; } > "$RUNNER_TEMP/notices.txt"
+          openssl pkeyutl -sign -inkey "$key" -rawin -in "$RUNNER_TEMP/notices.txt" | base64 -w0 > dist/notices.json.sig
+          base64 -d dist/notices.json.sig > "$RUNNER_TEMP/sig.bin"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/registry-pub.pem" -rawin -in "$RUNNER_TEMP/notices.txt" -sigfile "$RUNNER_TEMP/sig.bin"
           chmod -R a+rX dist
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
