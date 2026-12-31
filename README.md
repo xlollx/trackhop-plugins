@@ -33,9 +33,11 @@ A plugin is an address on the web that gives Trackhop playlists. Trackhop reads 
 
 ## Using one
 
-Plugins are coming with a next version of [Trackhop](https://github.com/xlollx/Trackhop), on Android, Desktop and
-Docker. You pick one from the list in Trackhop's settings, see what it asks for, and allow it or not. Then its
-playlists are there to choose as the source of a sync.
+From version 2.6.0 of [Trackhop](https://github.com/xlollx/Trackhop), on Android, Desktop and Docker: open
+*Tools › Web plugins*, pick one from the list, see what it asks for, and allow it or not. Then its playlists are there to
+choose as the source of a sync. One that is not in the list is added by its address.
+
+More in [the guide](https://trackhop.org/guide/web-plugins) ([in italiano](https://trackhop.org/guide/plugin-web)).
 
 - **It gets nothing about you.** Trackhop asks it for its playlists, with no account, no name and no list of yours. A
   plugin that needs a key of its own says so, and gets only that key.
@@ -54,6 +56,7 @@ no app to build and no SDK.
 
 | | |
 |---|---|
+| [How a plugin works](https://trackhop.org/guide/write-a-plugin) | The idea and the smallest one, three files, on one page ([in italiano](https://trackhop.org/guide/scrivere-un-plugin)) |
 | **[Write a plugin](docs/write-a-plugin.md)** | From nothing to a working one in half an hour, with a [template](template) |
 | [Contributing](CONTRIBUTING.md) | How to get your plugin listed |
 | [The contract](docs/contract.md) | What Trackhop asks and what a plugin answers |
