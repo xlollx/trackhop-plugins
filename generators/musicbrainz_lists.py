@@ -8,7 +8,9 @@ which song. Its genres, tags and ratings are not, and nothing here asks for them
 how well, comes from Wikidata (CC0 too), by the number of Wikipedia pages.
 
 Sources: MusicBrainz's web service, a request a second (docs/sources.md), and the Wikidata Query Service. An album or a song that has
-its playlist is asked for again every four weeks: they hardly change. A plugin that takes longer than --minutes goes on at the next run.
+its playlist, or that turned out to have none, is asked for again every four weeks: they hardly change. A plugin that takes longer than
+--minutes stops there and goes on at the next run: every playlist is written as soon as it is made, and what the contests are made of is kept
+in kept.json, beside the playlists and never published.
 """
 import argparse
 import datetime
@@ -23,13 +25,15 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from static_plugin import Folder, NotThere, Source, SourceError, text  # noqa: E402
+from static_plugin import Folder, NotThere, Source, SourceError, TimeUp, _read, _write, text  # noqa: E402
 from wikidata_songs import ENTITY, ISRC, Wikidata, item, plain  # noqa: E402
 
 API = 'https://musicbrainz.org/ws/2/'
 MBID = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 FROM = 'From MusicBrainz (public domain).'
 WEEKS = 4
+SAME_WEEK = 6  # days for which an answer about the contests is not asked again: a run that goes on where the last one stopped
+AT_ONCE = 20   # songs whose covers are made, and written, together
 
 EUROVISION = 'f582139f-c9c2-4382-bc7d-84178d3f5a67'  # a series of series: each country's entries
 WINNERS = {
@@ -53,17 +57,10 @@ OTHER = re.compile(r'\b(live|remix(es)?|mix|demo|karaoke|instrumental|a ?cappell
 
 
 class MusicBrainz:
-    def __init__(self, source=None, clock=time.monotonic):
+    def __init__(self, source=None):
         # "Busy" is an everyday answer there: ask again, soon and more than once.
-        self.source = source or Source(pause=1.1, tries=6, wait=3)
-        self.clock, self.end, self.failed = clock, None, 0
-
-    def give(self, minutes):
-        self.end = self.clock() + 60 * minutes
-
-    @property
-    def over(self):
-        return self.end is not None and self.clock() > self.end
+        self.source = source or Source(pause=1.1, tries=5, wait=3, most=60)
+        self.failed = 0
 
     def get(self, path, **args):
         return self.source.json(API + path + '?' + urllib.parse.urlencode(dict(args, fmt='json')))
@@ -74,6 +71,8 @@ class MusicBrainz:
             got = ask(*args)
         except NotThere:
             got = []
+        except TimeUp:
+            raise
         except SourceError as e:
             self.failed += 1
             if self.failed >= 3:
@@ -82,6 +81,19 @@ class MusicBrainz:
             return None
         self.failed = 0
         return got
+
+    def insist(self, ask):
+        """What [ask] gives, for lists made of all their answers or not at all: a source too busy for one is left alone for some minutes and asked again."""
+        for rest in (120, 300, 600, None):
+            try:
+                return ask()
+            except (NotThere, TimeUp):
+                raise
+            except SourceError as e:
+                if rest is None or not self.source.has(rest):
+                    raise
+                print('%s: asked again in %d minutes' % (e, rest // 60))
+                self.source.sleep(rest)
 
     def series(self, sid, what):
         """[(number, what is in it)] of a series: `recording`, `release-group` or `series`."""
@@ -104,13 +116,25 @@ class MusicBrainz:
     def recordings(self, ids):
         return self.get('recording', query='rid:(%s)' % ' OR '.join(ids), limit=100)['recordings']
 
-    def with_codes(self, tracks):
-        """The same tracks, with their ISRC where MusicBrainz has one and says it."""
-        ids, codes = sorted({t['id'] for t in tracks if 'isrc' not in t}), {}
-        for i in range(0, len(ids), 100):
-            for r in self.one(self.recordings, ids[i:i + 100]) or []:
-                codes[r['id']] = isrc(r)
-        return [dict(t, isrc=codes[t['id']]) if codes.get(t['id']) else t for t in tracks]
+    def with_codes(self, tracks, kept):
+        """
+        The same tracks, with their ISRC where MusicBrainz has one and says it, and whether all could be asked for. A song is good without:
+        when the source is too busy, or the time is up, the lists are made with the codes there are, and the next run asks for the others.
+        """
+        codes, whole = kept.codes(), True
+        ids = sorted({t['id'] for t in tracks if 'isrc' not in t and t['id'] not in codes})
+        try:
+            for i in range(0, len(ids), 100):
+                answer = self.one(self.recordings, ids[i:i + 100])
+                whole = whole and answer is not None
+                got = {r['id']: isrc(r) for r in answer or []}
+                if any(got.values()):
+                    codes.update({k: v for k, v in got.items() if v})
+                    kept.put('codes', codes)
+        except SourceError as e:
+            whole = False
+            print('::warning::some songs without their ISRC: %s' % e)
+        return [dict(t, isrc=codes[t['id']]) if 'isrc' not in t and t['id'] in codes else t for t in tracks], whole
 
 
 def isrc(recording):
@@ -147,21 +171,84 @@ def once(tracks):
     return list(seen.values())
 
 
-def due(pid, folder, today):
-    """Whether it is this playlist's week: always when there is none, else one week in WEEKS."""
-    return pid not in folder.playlists or zlib.crc32(pid.encode()) % WEEKS == today.toordinal() // 7 % WEEKS
+class Kept:
+    """
+    What a plugin remembers from run to run, in <folder>/kept.json: answers of this week, for a run that goes on where the last one
+    stopped, and what turned out to have no playlist. Not trusted, as all that is in the folder: only its dates and what [track] makes are used.
+    """
+
+    def __init__(self, folder, today):
+        self.path, self.today = os.path.join(folder.path, 'kept.json'), today
+        old = _read(self.path)
+        self.all = {k: v for k, v in (old if isinstance(old, dict) else {}).items() if self._age(v) is not None and self._age(v) < 7 * WEEKS}
+
+    def _age(self, entry):
+        try:
+            days = (self.today - datetime.date.fromisoformat(entry[0])).days
+        except (TypeError, ValueError, KeyError, IndexError):
+            return None
+        return days if days >= 0 and len(entry) == 2 else None
+
+    def put(self, key, value):
+        self.all[key] = [self.today.isoformat(), value]
+        _write(self.path, self.all)
+
+    def begin(self):
+        """From here on [ask] takes the answers of the last days. Until [end], however many weeks that takes, the next runs take those of this one too."""
+        if 'since' not in self.all:
+            self.all['since'] = [(self.today - datetime.timedelta(days=SAME_WEEK)).isoformat(), None]
+
+    def end(self):
+        """All that was asked for is here: the next week asks for it again."""
+        self.all.pop('since', None)
+        _write(self.path, self.all)
+
+    def ask(self, key, ask):
+        """What [ask] gives, or gave since [begin]."""
+        if key not in self.all or self._age(self.all[key]) > self._age(self.all['since']):
+            self.put(key, ask())
+        return self.all[key][1]
+
+    def again(self, pid, yes):
+        """Whether this playlist is asked for at the next run too, whatever its week."""
+        if yes:
+            self.put('again-' + pid, None)
+        elif self.all.pop('again-' + pid, None):
+            _write(self.path, self.all)
+
+    def codes(self):
+        """The ISRC of the songs asked for so far, by the id of the recording."""
+        codes = self.all['codes'][1] if 'codes' in self.all else None
+        return {k: v for k, v in codes.items() if isinstance(v, str) and ISRC.match(v)} if isinstance(codes, dict) else {}
+
+    def due(self, pid, folder):
+        """Whether it is this playlist's week: one in WEEKS, always when there is none and nobody knows yet that there cannot be."""
+        return 'again-' + pid in self.all or pid not in folder.playlists and pid not in self.all or zlib.crc32(pid.encode()) % WEEKS == self.today.toordinal() // 7 % WEEKS
 
 
 def contests(mb, wikidata, folder, today):
     """Eurovision by year and by country, the yearly albums of Sanremo and Melodifestivalen, and the winners of each."""
-    winners = {k: sorted(((n, t) for n, r in mb.series(sid, 'recording') for t in [track(r)] if t), key=lambda e: e[0], reverse=True) for k, sid in WINNERS.items()}
+    kept = Kept(folder, today)
+    kept.begin()
+
+    def ask(key, what):
+        return kept.ask(key, lambda: mb.insist(what))
+
+    def songs(sid):
+        """[[number, song]] of a series."""
+        return ask(sid, lambda: [[n, t] for n, r in mb.series(sid, 'recording') for t in [track(r)] if t])
+
+    def named(sid, what, name):
+        """[[id, name]] of what is in a series of series or of albums."""
+        return ask(sid, lambda: [[s['id'], s[name]] for _, s in mb.series(sid, what)])
+
+    winners = {k: sorted(songs(sid), key=lambda e: e[0], reverse=True) for k, sid in WINNERS.items()}
     won = {(n, plain(t['title'])) for n, t in winners['eurovision']}
     years, countries = {}, {}
-    for _, s in mb.series(EUROVISION, 'series'):
-        country = re.fullmatch(r'(.+) in the Eurovision Song Contest', s['name'])
-        for n, r in mb.series(s['id'], 'recording') if country else ():
-            t = track(r)
-            if t and re.fullmatch(r'\d{4}', n):
+    for sid, name in named(EUROVISION, 'series', 'name'):
+        country = re.fullmatch(r'(.+) in the Eurovision Song Contest', name)
+        for n, t in songs(sid) if country else ():
+            if re.fullmatch(r'\d{4}', n):
                 years.setdefault(n, []).append((country[1], t))
                 countries.setdefault(country[1], []).append((n, t))
     if len(years) < 60:
@@ -178,20 +265,21 @@ def contests(mb, wikidata, folder, today):
     for k, (name, sid, title, first) in ALBUMS.items():
         lists.append((k + '-winners', name + ' winners', 'The songs that won %s, the last one first. %s' % (name, FROM), [t for _, t in winners[k]]))
         albums = {}
-        for _, g in mb.series(sid, 'release-group'):
-            year = re.fullmatch(title, g['title'])
+        for gid, called in named(sid, 'release-group', 'title'):
+            year = re.fullmatch(title, called)
             if year and int(year[1]) >= first:
-                albums.setdefault(year[1], []).append(g['id'])
+                albums.setdefault(year[1], []).append(gid)
         for y in sorted(albums, reverse=True):
-            lists.append(('%s-%s' % (k, y), '%s %s' % (name, y), 'The songs of %s of %s, from its albums. %s' % (name, y, FROM), [t for g in sorted(albums[y]) for t in mb.album(g)]))
-    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
+            lists.append(('%s-%s' % (k, y), '%s %s' % (name, y), 'The songs of %s of %s, from its albums. %s' % (name, y, FROM), [t for g in sorted(albums[y]) for t in ask(g, lambda g=g: mb.album(g))]))
+    kept.end()
+    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks], kept)[0])
     lists = [(pid, name, about, once([next(coded) for _ in tracks])) for pid, name, about, tracks in lists]
     return [pid for pid, *_ in lists], ((pid, name, about, tracks, 5) for pid, name, about, tracks in lists)
 
 
 def soundtracks(mb, wikidata, folder, today):
     """The album of the best known films, series and games that have one in both sources."""
-    lists = []
+    kept, lists = Kept(folder, today), []
     for kind, (q, many) in KINDS.items():
         works = {}
         for r in wikidata.rows('''SELECT ?f ?links ?name ?title ?day ?a ?pages ?group WHERE { ?f wdt:P406 ?a ; wdt:P31/wdt:P279* wd:%s ; wikibase:sitelinks ?links . ?a wdt:P436 ?group ; wikibase:sitelinks ?pages .
@@ -212,11 +300,8 @@ def soundtracks(mb, wikidata, folder, today):
     def made():
         for kind, q, w in lists:
             pid = '%s-%s' % (kind, q.lower())
-            if not due(pid, folder, today):
+            if not kept.due(pid, folder):
                 continue
-            if mb.over:
-                print('soundtracks: the time is up, the rest at the next run')
-                return
             year = min(w['years'], default='')
             name = w['name'] + {'film': ' (%s)' % year if year else '', 'series': ' (TV series)', 'game': ' (game)'}[kind]
             about = 'Music from the %s%s: its best known album. %s' % ({'series': 'TV series'}.get(kind, kind), ' of ' + year if year else '', FROM)
@@ -227,6 +312,9 @@ def soundtracks(mb, wikidata, folder, today):
                     break
             # Not answered: the second best album would take the place of the first.
             if tracks is None:
+                continue
+            if tracks == []:
+                kept.put(pid, None)
                 continue
             yield pid, name, about, once(tracks)[:MAX_SOUNDTRACK], 5
     return ['%s-%s' % (kind, q.lower()) for kind, q, _ in lists], made()
@@ -239,24 +327,34 @@ def covers(mb, wikidata, folder, today):
     known = wikidata.details(songs)
     # Nor a song everybody sang and nobody made: whose recording comes first would be anybody's guess.
     songs = [s for s in songs if s in known and s in wikidata.sure and len(works[s][1]) == 1 and MBID.fullmatch(min(works[s][1]))]
+    kept = Kept(folder, today)
+    due = [s for s in songs if kept.due('song-' + s.lower(), folder)]
+
+    def made():
+        # A few at a time, each written before the next are asked for.
+        for i in range(0, len(due), AT_ONCE):
+            yield from covers_of(due[i:i + AT_ONCE], works, known, mb, wikidata, kept)
+    return ['song-' + s.lower() for s in songs], made()
+
+
+def covers_of(songs, works, known, mb, wikidata, kept):
     found, people = {}, set()
     for s in songs:
-        if mb.over:
-            print('song-covers: the time is up, the rest at the next run')
-            break
-        if due('song-' + s.lower(), folder, today):
-            found[s] = {}
-            for r in mb.one(mb.work, min(works[s][1])) or []:
-                rec = r.get('recording') or {}
-                t = track(rec) if r['type'] == 'performance' and set(r['attributes']) <= {'cover'} and not OTHER.search(rec['disambiguation'] + ' ' + rec['title']) else None
-                if t:
-                    who = rec['artist-credit'][0]['artist']['id']
-                    # Of each performer the recording with the song's own name, and of these always the same one.
-                    old = found[s].get(who)
-                    rank = (len(rec['artist-credit']) > 1, plain(t['title']) != plain(known[s]['title']), bool(rec['disambiguation']), r.get('begin') or '9', t['id'])
-                    if not old or rank < old[0]:
-                        found[s][who] = (rank, t)
-            people |= set(found[s])
+        performed = mb.one(mb.work, min(works[s][1]))
+        if performed is None:
+            continue
+        found[s] = {}
+        for r in performed:
+            rec = r.get('recording') or {}
+            t = track(rec) if r['type'] == 'performance' and set(r['attributes']) <= {'cover'} and not OTHER.search(rec['disambiguation'] + ' ' + rec['title']) else None
+            if t:
+                who = rec['artist-credit'][0]['artist']['id']
+                # Of each performer the recording with the song's own name, and of these always the same one.
+                old = found[s].get(who)
+                rank = (len(rec['artist-credit']) > 1, plain(t['title']) != plain(known[s]['title']), bool(rec['disambiguation']), r.get('begin') or '9', t['id'])
+                if not old or rank < old[0]:
+                    found[s][who] = (rank, t)
+        people |= set(found[s])
     pages = {}
     ids = sorted(p for p in people if MBID.fullmatch(p))
     for i in range(0, len(ids), 300):
@@ -271,10 +369,14 @@ def covers(mb, wikidata, folder, today):
         # Without the recording everybody means it would be a list of copies.
         if ranked and not ranked[0][0] and len(tracks) >= VERSIONS[0]:
             lists.append(('song-' + s.lower(), known[s], tracks))
-    coded = iter(mb.with_codes([t for *_, tracks in lists for t in tracks]))
-    made = [(pid, '%s and its covers' % t['title'], '%s by %s, then by %d others, the best known first. From MusicBrainz and Wikidata (public domain).'
-             % (t['title'], ', '.join(t['artists']), len(tracks) - 1), [next(coded) for _ in tracks], VERSIONS[0]) for pid, t, tracks in lists]
-    return ['song-' + s.lower() for s in songs], iter(made)
+        else:
+            kept.put('song-' + s.lower(), None)
+    coded, whole = mb.with_codes([t for *_, tracks in lists for t in tracks], kept)
+    coded = iter(coded)
+    for pid, t, tracks in lists:
+        kept.again(pid, not whole)
+        yield (pid, '%s and its covers' % t['title'], '%s by %s, then by %d others, the best known first. From MusicBrainz and Wikidata (public domain).'
+               % (t['title'], ', '.join(t['artists']), len(tracks) - 1), [next(coded) for _ in tracks], VERSIONS[0])
 
 
 PLUGINS = {'song-contests': contests, 'soundtracks': soundtracks, 'song-covers': covers}
@@ -295,18 +397,23 @@ def main(argv, mb=None, wikidata=None, now=None):
             continue
         folder = Folder(os.path.join(args.out, plugin))
         order = {}
-        mb.give(args.minutes)
+        for source in {id(s): s for s in (mb.source, wikidata.source)}.values():
+            source.give(args.minutes)
         try:
             pids, lists = lists_of(mb, wikidata, folder, now.date())
             order = {pid: i for i, pid in enumerate(pids)}
             for pid, name, about, tracks, at_least in lists:
                 folder.put(pid, name, about, tracks, at_least=at_least, may_lose=1 if args.accept_losses else 0.25)
+        except TimeUp as e:
+            # Not red: what was made is written, and the next run goes on from here.
+            print('::warning::%s: %s, the rest at the next run.' % (plugin, e))
         except (SourceError, KeyError, TypeError, ValueError, AttributeError) as e:
             print('%s: %s: %s. What was there stays.' % (plugin, type(e).__name__, e))
             bad += 1
         if folder.playlists:
             folder.finish(lambda p: order.get(p['id'], len(order)), now)
-        print('%s: %d playlists made, %d offered' % (plugin, folder.written, len(folder.playlists)))
+        print('%s: %d playlists made, %d offered, %d without a list, %d requests' % (
+            plugin, folder.written, len(folder.playlists), sum(p not in folder.playlists for p in order), mb.source.asked + wikidata.source.asked))
     return 1 if bad else 0
 
 

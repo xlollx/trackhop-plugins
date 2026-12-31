@@ -32,6 +32,10 @@ class NotThere(SourceError):
     """The source answered that it has no such thing (HTTP 404)."""
 
 
+class TimeUp(SourceError):
+    """The run's own time is over: nothing is wrong, the next run goes on from here."""
+
+
 def user_agent():
     """Says who asks and where to complain: sources want it. On GitHub, this repository's address."""
     contact = os.environ.get('GENERATOR_CONTACT') or (
@@ -42,10 +46,19 @@ def user_agent():
 class Source:
     """One request at a time, with a pause between two, a time limit, a size limit and a few tries."""
 
-    def __init__(self, pause=1.0, timeout=70, tries=4, wait=5, opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
-        self.pause, self.timeout, self.tries, self.wait = pause, timeout, tries, wait
+    def __init__(self, pause=1.0, timeout=70, tries=4, wait=5, most=300, opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
+        self.pause, self.timeout, self.tries, self.wait, self.most = pause, timeout, tries, wait, most
         self.opener, self.sleep, self.clock = opener, sleep, clock
         self.asked = 0
+        self.end = None
+
+    def give(self, minutes):
+        """From now on [minutes] at most: a request, or a wait for a busy source, that would go past them is a TimeUp."""
+        self.end = self.clock() + 60 * minutes
+
+    def has(self, seconds):
+        """Whether the run's time is not over in [seconds]."""
+        return self.end is None or self.clock() + seconds < self.end
 
     def _whole(self, r):
         """The answer's bytes. The time limit of a connection starts again at every byte; this one does not."""
@@ -62,7 +75,10 @@ class Source:
         """The JSON answer of a GET, or of a POST of [data] (bytes). SourceError when there is none."""
         wait, why = self.wait, None
         for attempt in range(self.tries):
-            self.sleep(self.pause if attempt == 0 else wait)
+            rest = self.pause if attempt == 0 else wait
+            if self.end is not None and self.clock() + rest > self.end:
+                raise TimeUp('the time is up' + (' (%s)' % why if why else ''))
+            self.sleep(rest)
             self.asked += 1
             req = urllib.request.Request(url, data=data, headers=dict({'User-Agent': user_agent(), 'Accept': 'application/json'}, **(headers or {})))
             try:
@@ -77,10 +93,10 @@ class Source:
                     break
                 asked_for = e.headers.get('Retry-After', '') if e.headers else ''
                 # Longer each time, whatever it asks for: a source that is busy says "in a second" over and over.
-                wait = min(max(int(asked_for) if asked_for.isdigit() else 0, wait * 3), 300)
+                wait = max(min(int(asked_for), 300) if asked_for.isdigit() else 0, min(wait * 3, self.most))
             except (urllib.error.URLError, OSError, ValueError) as e:
                 why = '%s: %s' % (type(e).__name__, e)
-                wait = min(wait * 3, 300)
+                wait = min(wait * 3, self.most)
         raise SourceError(why)
 
 

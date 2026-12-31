@@ -2,6 +2,7 @@
 
     python3 -m unittest discover -s tests
 """
+import base64
 import datetime
 import glob
 import json
@@ -61,18 +62,82 @@ class Workflows(unittest.TestCase):
                 jobs = re.split(r'(?m)^jobs:$', text)[1]
                 for job in re.split(r'(?m)^(?=  [a-z][\w-]*:$)', jobs)[1:]:
                     self.assertRegex(job, r'(?m)^    permissions:', job.split(':')[0].strip() + ' has no permissions of its own')
-                    self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', job.split(':')[0].strip() + ' has no timeout')
+                    # A job that is a whole workflow of ours cannot have one: the jobs in there do.
+                    if not re.search(r'(?m)^    uses: \./', job):
+                        self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', job.split(':')[0].strip() + ' has no timeout')
                 self.assertEqual(text.count('uses: actions/checkout@'), text.count('persist-credentials: false'))
                 for uses in re.findall(r'uses: (.+)', text):
+                    if uses.startswith('./'):
+                        self.assertTrue(os.path.exists(os.path.join(ROOT, uses)), uses)
+                        continue
                     self.assertRegex(uses, r'^(actions|github)/[\w/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$')
+                self.assertNotRegex(text, r'(?m)^ +(?:- )?(?:run|name): [^|\n"\'][^\n]*: ', 'a colon and a space in a plain line: not YAML')
                 # Outside text goes through env, never into a script.
                 for script in re.findall(r'(?m)^( +)(?:- )?run: \|\n((?:\1  .*\n|\n)+)', text) + [('', s) for s in re.findall(r'run: ([^|\n].*)', text)]:
                     self.assertNotIn('${{', script[1])
+
+    def test_data_makes_every_plugin_hosted_here(self):
+        manifests = [json.loads(read(p)) for p in glob.glob(os.path.join(ROOT, 'plugins', '*.json')) if not p.endswith('off.json')]
+        ours = {m['web']['base'][len(hosted.PREFIX):] for m in manifests if m['web'].get('base', '').startswith(hosted.PREFIX)}
+        self.assertEqual(sorted(ours), sorted(' '.join(re.findall(r'(?m)^ +folders: ([a-z][a-z -]+)$', read(os.path.join(ROOT, '.github', 'workflows', 'data.yml')))).split()))
+
+    def key_step(self, name, run, **env):
+        """(exit code, what it said) of a step of key.yml as the workflow has it."""
+        text = read(os.path.join(ROOT, '.github', 'workflows', 'key.yml'))
+        step = next(s for s in re.split(r'(?m)^      - ', text) if s.startswith('name: ' + name))
+        script = re.search(r'(?m)^        run: (?:\|\n((?:          .*\n|\n)+)|(.+))', step)
+        r = subprocess.run(['bash', '-c', re.sub('(?m)^          ', '', script[1] or script[2])], cwd=ROOT, capture_output=True, text=True,
+                           env={'PATH': os.environ['PATH'], 'RUNNER_TEMP': run, **env})
+        return r.returncode, r.stdout + r.stderr
+
+    def test_what_a_job_reads_of_another_is_given_by_that_job(self):
+        """GitHub says nothing of an output that is not there: it is an empty text, found out only in the run."""
+        read_some = 0
+        for path in glob.glob(os.path.join(ROOT, '.github', 'workflows', '*.yml')):
+            jobs = read(path).split('\njobs:\n')[1]
+            jobs = {m[1]: m[2] for m in re.finditer(r'(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:\n|\Z)', jobs)}
+            for job, output in re.findall(r'needs\.([a-z-]+)\.outputs\.([a-z_-]+)', read(path)):
+                with self.subTest(os.path.basename(path), job=job, output=output):
+                    given = re.search(r'(?m)^    outputs:\n((?:      .*\n)+)', jobs[job])
+                    self.assertRegex(given[1] if given else '', r'(?m)^      %s: ' % output)
+                    read_some += 1
+        self.assertGreater(read_some, 3)
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl not installed')
+    def test_the_key_check(self):
+        text = re.sub(r'(?m)^\s*#.*$', '', read(os.path.join(ROOT, '.github', 'workflows', 'key.yml')))
+        self.assertRegex(text, r'(?m)^on:\n  workflow_dispatch:\npermissions: \{\}$', 'by hand only')
+        self.assertEqual({'REGISTRY_SIGNING_KEY'}, set(re.findall(r'secrets\.(\w+)', text)))
+        self.assertNotRegex(text, r'write|upload|cache|python|tools/|ref:')
+        self.assertIn('    environment: signing\n', text[text.index('  match:'):])
+        with tempfile.TemporaryDirectory() as run:
+            def made(name):
+                pem = subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519'], capture_output=True, text=True, check=True).stdout
+                der = subprocess.run(['openssl', 'pkey', '-pubout', '-outform', 'DER'], input=pem.encode(), capture_output=True, check=True).stdout
+                return pem, base64.b64encode(der[-32:]).decode()
+            (key, public), (other, _) = made('a'), made('b')
+            told = os.path.join(run, 'told.txt')
+            self.assertEqual((0, ''), self.key_step('The public half', run, GITHUB_OUTPUT=told))
+            half = re.fullmatch('half=(.{44})\n', read(told))
+            self.assertEqual(32, len(base64.b64decode(half[1])))
+            self.assertNotIn('checkout', text[text.index('  match:'):], 'no code of the repository where the key is')
+            check = 'A signature made with the key'
+            for value, code, said in ((key, 0, 'right.'), (key.strip(), 0, 'right.'), (other, 1, 'not the private half'), ('x', 1, 'can read'), ('', 1, 'is missing')):
+                got, words = self.key_step(check, run, REGISTRY_SIGNING_KEY=value, PUBLIC_HALF=public)
+                self.assertEqual(code, got, words)
+                self.assertIn(said, words)
+                self.assertEqual(1, words.count('\n'), 'one line of ours and nothing of openssl: ' + words)
+                self.assertFalse(os.path.exists(os.path.join(run, 'key.pem')))
+            outside = 'Outside its environment'
+            self.assertEqual(0, self.key_step(outside, run, REGISTRY_SIGNING_KEY='')[0])
+            self.assertEqual(1, self.key_step(outside, run, REGISTRY_SIGNING_KEY=key)[0])
 
     def test_the_key_signs_only_what_its_job_made_from_main(self):
         for path in self.FILES:
             text = read(path)
             secrets = set(re.findall(r'secrets\.(\w+)', text))
+            if os.path.basename(path) == 'key.yml':
+                continue  # test_the_key_check
             if os.path.basename(path) != 'publish.yml':
                 self.assertEqual(set(), secrets, path)
                 continue
@@ -98,6 +163,49 @@ class Workflows(unittest.TestCase):
             self.assertLess(made, steps.index(keyed[0]))
             build = re.search(r'(?ms)^  build:$.*?(?=^  \w+:$)', text).group(0)
             self.assertLess(build.index('tools/hosted.py'), build.index('tools/build_index.py'))
+
+
+class DataBranch(unittest.TestCase):
+    """The step of data-part.yml that puts a part's files in the branch "data", on a repository of this computer."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        subprocess.run(['git', 'init', '-q', '--bare', os.path.join(self.dir, 'me', 'list.git')], check=True)
+        os.makedirs(os.path.join(self.dir, 'bin'))
+        with open(os.path.join(self.dir, 'bin', 'gh'), 'w') as f:
+            f.write('#!/bin/sh\n')
+        os.chmod(f.name, 0o700)
+
+    def keep(self, folders, repository='me/list', **files):
+        here = tempfile.mkdtemp(dir=self.dir)
+        for name, text in files.items():
+            os.makedirs(os.path.join(here, 'made', name.replace('_', '-')))
+            with open(os.path.join(here, 'made', name.replace('_', '-'), 'playlists.json'), 'w') as f:
+                f.write(text)
+        step = next(s for s in re.split(r'(?m)^      - ', read(os.path.join(ROOT, '.github', 'workflows', 'data-part.yml'))) if 'git push' in s)
+        script = re.sub(r'(?m)^ {10}', '', re.search(r'run: \|\n((?: {10}.*\n|\n)+)', step)[1])
+        return subprocess.run(['bash', '-e', '-c', script], cwd=here, capture_output=True, text=True, env=dict(
+            os.environ, PATH=os.path.join(self.dir, 'bin') + ':' + os.environ['PATH'], FOLDERS=folders, GITHUB_SERVER_URL=self.dir, GITHUB_REPOSITORY=repository))
+
+    def there(self):
+        git = ['git', '-C', os.path.join(self.dir, 'me', 'list.git')]
+        names = subprocess.run([*git, 'ls-tree', '-r', '--name-only', 'data'], check=True, capture_output=True, text=True).stdout.split()
+        self.assertEqual('1', subprocess.run([*git, 'rev-list', '--count', 'data'], check=True, capture_output=True, text=True).stdout.strip(), 'one commit')
+        return {n: subprocess.run([*git, 'show', 'data:' + n], check=True, capture_output=True, text=True).stdout for n in names}
+
+    def test_a_part_replaces_its_folders_and_no_other(self):
+        self.assertEqual(0, self.keep('a b', a='1', b='1').returncode)
+        self.assertEqual(0, self.keep('c', c='1').returncode)
+        self.assertEqual({'a/playlists.json': '1', 'b/playlists.json': '1', 'c/playlists.json': '1'}, self.there())
+        # One of its folders was not made this time, and one it has no business with came along.
+        self.assertEqual(0, self.keep('a b', a='2', c='evil').returncode)
+        self.assertEqual({'a/playlists.json': '2', 'b/playlists.json': '1', 'c/playlists.json': '1'}, self.there())
+        again = self.keep('a b', a='2')
+        self.assertEqual((0, 'Nothing new.\n'), (again.returncode, again.stdout))
+
+    def test_no_answer_replaces_nothing(self):
+        self.assertNotEqual(0, self.keep('a', repository='me/nowhere', a='1').returncode)
 
 
 class PullRequests(unittest.TestCase):

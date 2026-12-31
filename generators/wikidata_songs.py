@@ -19,7 +19,7 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from static_plugin import Folder, Source, SourceError, text  # noqa: E402
+from static_plugin import Folder, Source, SourceError, TimeUp, text  # noqa: E402
 
 SPARQL = 'https://query.wikidata.org/sparql'
 ENTITY = 'http://www.wikidata.org/entity/'
@@ -370,16 +370,25 @@ def make(folder, wikidata, lists, accept_losses):
 PLUGINS = {'songs-by-year': by_year, 'songs-by-genre': by_genre, 'songs-by-country': by_country, 'on-this-day': by_day}
 
 
+def last_made(folder):
+    """When a plugin last got new playlists, '' for never. The folder is not trusted: only a text is a time."""
+    updated = Folder(folder).updated
+    return updated if isinstance(updated, str) else ''
+
+
 def main(argv, wikidata=None, now=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='folder with a folder per plugin; the last good files are read from it')
     ap.add_argument('--only', choices=sorted(PLUGINS))
     ap.add_argument('--accept-losses', action='store_true', help='take playlists that lost many songs too: after a change of the rules here, for example')
+    ap.add_argument('--minutes', type=float, default=600, help='for all of them')
     args = ap.parse_args(argv[1:])
     now = now or datetime.datetime.now(datetime.timezone.utc)
     wikidata = wikidata or Wikidata()
+    wikidata.source.give(args.minutes)
     bad = 0
-    for plugin, lists_of in PLUGINS.items():
+    # The one that has been waiting for longest first: when the time is not enough for all, it is not always the same that go without.
+    for plugin, lists_of in sorted(PLUGINS.items(), key=lambda p: last_made(os.path.join(args.out, p[0]))):
         if args.only not in (None, plugin):
             continue
         folder = Folder(os.path.join(args.out, plugin))
@@ -389,6 +398,8 @@ def main(argv, wikidata=None, now=None):
             order = {pid: i for i, (pid, *_) in enumerate(lists)}
             make(folder, wikidata, lists, args.accept_losses)
             folder.finish(lambda p: order.get(p['id'], len(order)), now)
+        except TimeUp as e:
+            print('::warning::%s: %s, the rest at the next run.' % (plugin, e))
         except SourceError as e:
             print('%s: %s. What was there stays.' % (plugin, e))
         print('%s: %d playlists made, %d offered' % (plugin, folder.written, len(folder.playlists)))

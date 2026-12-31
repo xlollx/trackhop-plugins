@@ -46,15 +46,17 @@ within four.
 ## How they are made
 
 1. Every Tuesday the [Data](../.github/workflows/data.yml) workflow runs the [generators](../generators), each of which asks its
-   [source](sources.md) and writes a folder per plugin.
+   [source](sources.md) and writes a folder per plugin. It goes [part by part](../.github/workflows/data-part.yml): the four plugins from
+   Wikidata, then each of those from MusicBrainz, 40 minutes each at most. A part that needs more goes on where it stopped at the next run.
 2. A playlist that came out empty, or without more than a quarter of the songs it had, is not taken: **the last good one stays**
    (`Folder.put` in [static_plugin.py](../generators/static_plugin.py)). The same when the source does not answer; the
    run is then red. When the change is wanted, *Run workflow* has a box to take it.
-3. The files go to the branch `data`, as one commit that replaces the one before: the repository does not grow.
+3. Each part's files go to the branch `data` as soon as they are made, as one commit that replaces the one before: the repository does not
+   grow. `kept.json` is the generators' own note of what they asked: it is in the branch and never on the site.
 4. [Publish](../.github/workflows/publish.yml) checks every file with [hosted.py](../tools/hosted.py) and puts them on the site,
    beside the list. One missing or broken playlist stops it: the site stays as it was.
 
-The first time, start Data by hand (*Actions → Data → Run workflow*): Publish stops, and says so, until every plugin has its files. When a
+Publish stops, and says so, until every plugin has its files: after adding one, start Data by hand (*Actions → Data → Run workflow*). When a
 source is busy Data keeps what the others gave: run it again for the rest.
 
 ## By hand
@@ -69,6 +71,6 @@ python3 -m http.server -d site                       # http://localhost:8000/dat
 ## A new one
 
 A generator uses Python's standard library, `static_plugin.py`, and a source with a line in [sources.md](sources.md) that says what
-allows it. It needs a test on recorded answers, one of them with the source down, a step in `data.yml`, and a manifest in `plugins/` with
+allows it. It needs a test on recorded answers, one of them with the source down, a part in `data.yml`, and a manifest in `plugins/` with
 the address `https://xlollx.github.io/trackhop-plugins/data/<name>`. Only the maintainer's plugins are hosted here; for
 yours, start from the [template](write-a-plugin.md).
